@@ -25,6 +25,8 @@ object EnergyAttributor {
         cur: Snapshot,
         profile: PowerProfile = PowerProfile(),
         capacityMah: Float? = null,
+        /** 전하량 카운터 기반 보정계수 ([CounterCalibration]). 전류 적분값에만 곱한다 */
+        currentScale: Float = 1f,
     ): Sample? {
         val dtMs = cur.elapsed - prev.elapsed
         if (dtMs < MIN_INTERVAL_MS) return null
@@ -53,25 +55,31 @@ object EnergyAttributor {
         val voltageMv = avgOrNull(prev.voltageMv?.toFloat(), cur.voltageMv?.toFloat())
             ?: profile.nominalVoltageMv.toFloat()
 
-        var measured = false
+        var source: EnergySource
+        val avgCurrent = avgOrNull(prev.currentMa, cur.currentMa)
+        var rawMah = -1f
         val totalMah: Float = when {
-            charging -> 0f
+            charging -> {
+                source = EnergySource.CHARGING; 0f
+            }
             dtMs >= LONG_GAP_MS && counterDrop(prev, cur) != null -> {
-                measured = true; counterDrop(prev, cur)!!
+                source = EnergySource.COUNTER; counterDrop(prev, cur)!!
             }
             dtMs >= LONG_GAP_MS && capacityMah != null && prev.levelPct > cur.levelPct -> {
-                measured = true; (prev.levelPct - cur.levelPct) / 100f * capacityMah
+                source = EnergySource.LEVEL; (prev.levelPct - cur.levelPct) / 100f * capacityMah
+            }
+            avgCurrent != null && avgCurrent > 0f -> {
+                source = EnergySource.CURRENT
+                rawMah = avgCurrent * dtH
+                rawMah * currentScale
             }
             else -> {
-                val i = avgOrNull(prev.currentMa, cur.currentMa)
-                if (i != null && i > 0f) {
-                    measured = true; i * dtH
-                } else {
-                    // 센서 미지원: 모델 전력 → 전류로 환산
-                    model.total / voltageMv * 1000f * dtH
-                }
+                // 센서 미지원: 모델 전력 → 전류로 환산
+                source = EnergySource.MODEL
+                model.total / voltageMv * 1000f * dtH
             }
         }
+        val measured = source == EnergySource.CURRENT || source == EnergySource.COUNTER || source == EnergySource.LEVEL
 
         val measuredPowerMw = if (dtH > 0f) totalMah / dtH * voltageMv / 1000f else 0f
         val split = split(model, if (charging) model.total else measuredPowerMw)
@@ -108,6 +116,13 @@ object EnergyAttributor {
             levelStart = prev.levelPct,
             levelEnd = cur.levelPct,
             temperatureC = cur.temperatureC ?: prev.temperatureC ?: -1f,
+            source = source,
+            currentMa = avgCurrent ?: -1f,
+            currentRaw = cur.currentRaw ?: 0,
+            counterDropMah = rawCounterDelta(prev, cur),
+            counterEndMah = cur.chargeCounterMah ?: -1f,
+            rawMah = if (rawMah >= 0f) rawMah else totalMah,
+            calibration = if (source == EnergySource.CURRENT) currentScale else 1f,
         )
     }
 
@@ -129,6 +144,13 @@ object EnergyAttributor {
         val b = cur.chargeCounterMah ?: return null
         val d = a - b
         return if (d > 0f) d else null
+    }
+
+    /** 카운터 차이(증가도 그대로) — 교차 검증용 */
+    private fun rawCounterDelta(prev: Snapshot, cur: Snapshot): Float? {
+        val a = prev.chargeCounterMah ?: return null
+        val b = cur.chargeCounterMah ?: return null
+        return a - b
     }
 
     private fun avgOrNull(a: Float?, b: Float?): Float? = when {

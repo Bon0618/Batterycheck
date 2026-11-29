@@ -18,7 +18,10 @@ import com.batterycheck.app.R
 import com.batterycheck.app.collect.SnapshotCollector
 import com.batterycheck.app.data.Prefs
 import com.batterycheck.app.data.SampleDb
+import com.batterycheck.app.data.AppLog
+import com.batterycheck.app.model.CounterCalibration
 import com.batterycheck.app.model.EnergyAttributor
+import com.batterycheck.app.model.EnergySource
 import com.batterycheck.app.model.Sample
 import com.batterycheck.app.model.Snapshot
 import com.batterycheck.app.ui.AppLabels
@@ -60,9 +63,19 @@ class MonitorService : Service() {
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            val what = when (intent?.action) {
+                Intent.ACTION_SCREEN_ON -> "화면 켜짐"
+                Intent.ACTION_SCREEN_OFF -> "화면 꺼짐"
+                Intent.ACTION_POWER_CONNECTED -> "충전기 연결"
+                Intent.ACTION_POWER_DISCONNECTED -> "충전기 분리"
+                else -> intent?.action ?: "?"
+            }
+            AppLog.i(this@MonitorService, "event", what)
             trigger.trySend(Unit)
         }
     }
+
+    private lateinit var calibration: CounterCalibration
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -71,7 +84,9 @@ class MonitorService : Service() {
         collector = SnapshotCollector(this)
         prefs = Prefs(this)
         db = SampleDb.get(this)
+        calibration = CounterCalibration(prefs.calibrationRatio, prefs.calibrationWindows)
         startInForeground(buildNotification("측정 준비 중…"))
+        AppLog.i(this, "service", "측정 시작 (간격 ${prefs.intervalSec}초, 보정계수 ${"%.3f".format(calibration.ratio)})")
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
@@ -92,6 +107,7 @@ class MonitorService : Service() {
     }
 
     override fun onDestroy() {
+        AppLog.i(this, "service", "측정 종료")
         unregisterReceiver(receiver)
         scope.cancel()
         _live.value = _live.value.copy(running = false)
@@ -102,20 +118,67 @@ class MonitorService : Service() {
         var prev = collector.snapshot()
         var count = 0
         var lastCleanup = 0L
+        AppLog.i(this, "service", "CPU: ${collector.cpu.source.label}, GPU: ${collector.gpu.sourceLabel}, " +
+            "전류 단위: ${collector.battery.unit.name}, 용량: ${prefs.capacityMah?.toInt() ?: "미정"} mAh")
         publish(prev, null, count)
+        var errors = 0
         while (scope.isActive) {
             withTimeoutOrNull(prefs.intervalSec.coerceIn(3, 120) * 1000L) { trigger.receive() }
-            val cur = collector.snapshot()
-            val sample = EnergyAttributor.attribute(prev, cur, capacityMah = prefs.capacityMah)
-            if (sample != null) {
-                db.insert(sample)
-                count++
-                prev = cur
+            try {
+                val cur = collector.snapshot()
+                val sample = EnergyAttributor.attribute(
+                    prev, cur, capacityMah = prefs.capacityMah, currentScale = calibration.ratio,
+                )
+                if (sample != null) {
+                    db.insert(sample)
+                    count++
+                    checkSample(prev, cur, sample)
+                    prev = cur
+                }
+                publish(cur, sample, count)
+                if (cur.wallTime - lastCleanup > 6 * 3_600_000L) {
+                    lastCleanup = cur.wallTime
+                    db.deleteOlderThan(cur.wallTime - prefs.retentionDays * 86_400_000L)
+                }
+                errors = 0
+            } catch (e: Exception) {
+                // 한 번의 오류로 측정이 멈추지 않도록 기록만 하고 계속
+                if (errors++ < 20) AppLog.e(this, "service", "측정 중 오류", e)
             }
-            publish(cur, sample, count)
-            if (cur.wallTime - lastCleanup > 6 * 3_600_000L) {
-                lastCleanup = cur.wallTime
-                db.deleteOlderThan(cur.wallTime - prefs.retentionDays * 86_400_000L)
+        }
+    }
+
+    /** 보정계수 갱신 + 이상값 기록 */
+    private fun checkSample(prev: Snapshot, cur: Snapshot, s: Sample) {
+        when (s.source) {
+            EnergySource.CURRENT -> {
+                if (calibration.observe(s.rawMah, s.counterDropMah, s.charging)) {
+                    prefs.calibrationRatio = calibration.ratio
+                    prefs.calibrationWindows = calibration.windows
+                    val (integ, counter) = calibration.lastWindow!!
+                    AppLog.i(this, "calib", "보정계수 %.3f (최근 창: 전류 적분 %.1f mAh / 전하량 %.1f mAh, %d번째)"
+                        .format(calibration.ratio, integ, counter, calibration.windows))
+                }
+            }
+            else -> calibration.reset()
+        }
+        val dtMin = s.durationMs / 60_000
+        if (dtMin >= 15) {
+            AppLog.i(this, "gap", "긴 구간 ${dtMin}분 (${if (s.screenOn) "화면 켜짐" else "화면 꺼짐"}), " +
+                "출처 ${s.source.label}, %.1f mAh, 잔량 %.0f→%.0f%%".format(s.totalMah, s.levelStart, s.levelEnd))
+        }
+        if (s.currentMa > 5000f) {
+            AppLog.w(this, "anomaly", "비정상적으로 큰 전류 %.0f mA (원본 %d, 단위 %s)"
+                .format(s.currentMa, s.currentRaw, collector.battery.unit.name))
+        }
+        if (!s.charging) {
+            val drop = s.counterDropMah
+            if (drop != null && drop < -5f) {
+                AppLog.w(this, "anomaly", "방전 중 전하량 증가 %.1f mAh (%.1f → %.1f)"
+                    .format(-drop, prev.chargeCounterMah ?: -1f, cur.chargeCounterMah ?: -1f))
+            }
+            if (cur.levelPct > prev.levelPct + 0.5f) {
+                AppLog.w(this, "anomaly", "방전 중 잔량 증가 %.0f%% → %.0f%%".format(prev.levelPct, cur.levelPct))
             }
         }
     }

@@ -16,14 +16,18 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
+import com.batterycheck.app.data.AppLog
+import com.batterycheck.app.data.Prefs
+import com.batterycheck.app.model.CurrentNormalizer
+import com.batterycheck.app.model.CurrentUnit
 import com.batterycheck.app.model.NetType
-import kotlin.math.abs
 
 /** 배터리 상태: 전류, 전압, 잔량, 전하량, 온도, 충전 여부 */
 class BatteryReader(private val ctx: Context) {
 
     data class Reading(
         val currentMa: Float?,
+        val currentRaw: Int?,
         val voltageMv: Int?,
         val levelPct: Float,
         val charging: Boolean,
@@ -32,6 +36,12 @@ class BatteryReader(private val ctx: Context) {
     )
 
     private val bm = ctx.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+
+    private val prefs = Prefs(ctx)
+
+    /** 기기별로 한 번 판정해 저장하는 전류 단위 */
+    var unit: CurrentUnit = runCatching { CurrentUnit.valueOf(prefs.currentUnit) }.getOrDefault(CurrentUnit.UNKNOWN)
+        private set
 
     /** 전류 센서가 한 번이라도 유효한 값을 줬는지 */
     var currentSupported: Boolean = false
@@ -52,9 +62,14 @@ class BatteryReader(private val ctx: Context) {
         val pct = if (level >= 0 && scale > 0) level * 100f / scale else
             bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).toFloat()
 
-        val current = if (plugged) null else normalizeCurrent(
-            bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
-        )
+        val raw = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+        val newUnit = CurrentNormalizer.observe(unit, raw)
+        if (newUnit != unit) {
+            unit = newUnit
+            prefs.currentUnit = newUnit.name
+            AppLog.i(ctx, "battery", "전류 단위 판정: ${newUnit.name} (원본값 $raw)")
+        }
+        val current = if (plugged) null else CurrentNormalizer.toMa(raw, unit)
         if (current != null) currentSupported = true
 
         val counter = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
@@ -65,20 +80,9 @@ class BatteryReader(private val ctx: Context) {
                 if (fullIfMicro < 300f) raw.toFloat() else raw / 1000f
             }
 
-        return Reading(current, voltageMv, pct, plugged, counter, temp)
+        return Reading(current, raw, voltageMv, pct, plugged, counter, temp)
     }
 
-    /**
-     * BATTERY_PROPERTY_CURRENT_NOW 는 표준은 µA 이지만 제조사마다
-     * 부호(방전=음수/양수)와 단위(µA/mA)가 다르다. 방전 중일 때만 호출하므로 절댓값을 쓰고,
-     * 값이 너무 작으면 mA 단위로 본다.
-     */
-    private fun normalizeCurrent(raw: Int): Float? {
-        if (raw == 0 || raw == Int.MIN_VALUE || raw == Int.MAX_VALUE) return null
-        val a = abs(raw.toLong())
-        val ma = if (a < 10_000) a.toFloat() else a / 1000f
-        return ma.takeIf { it in 1f..15_000f }
-    }
 }
 
 /** 화면 상태와 밝기 */

@@ -52,6 +52,13 @@ private fun Root() {
     var reportAnchor by rememberSaveable { mutableStateOf(System.currentTimeMillis()) }
     var reportSel by rememberSaveable { mutableStateOf<Int?>(null) }
 
+    var showLogs by rememberSaveable { mutableStateOf(false) }
+    if (showLogs) {
+        BackHandler { showLogs = false }
+        LogScreen(onBack = { showLogs = false })
+        return
+    }
+
     val pkg = detailPkg
     if (pkg != null) {
         BackHandler { detailPkg = null }
@@ -99,7 +106,7 @@ private fun Root() {
                 onSelect = { reportSel = it },
                 onOpenApp = { p, from, to -> detailPkg = p; detailFrom = from; detailTo = to },
             )
-            Tab.SETTINGS -> SettingsScreen(m)
+            Tab.SETTINGS -> SettingsScreen(m, onOpenLogs = { showLogs = true })
         }
     }
 }

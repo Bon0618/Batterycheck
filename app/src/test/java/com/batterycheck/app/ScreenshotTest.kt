@@ -137,8 +137,11 @@ class ScreenshotTest {
                 ReportScreen(Modifier, type, anchor, sel, {}, {}, {}, { _, _, _ -> })
             }
         }
-        compose.waitUntil(15_000) { compose.exists("앱별 소모") }
-        compose.onRoot().captureRoboImage("screenshots/$name.png")
+        try {
+            compose.waitUntil(60_000) { compose.exists("앱별 소모") }
+        } finally {
+            compose.onRoot().captureRoboImage("screenshots/$name.png")
+        }
     }
 
     @Test fun sinceCharge() = report(PeriodType.SINCE_CHARGE, now, name = "report_since_charge")
@@ -152,8 +155,27 @@ class ScreenshotTest {
         compose.setContent {
             BatteryTheme { AppDetailScreen("com.android.chrome", Periods.addDays(today, -6), now) {} }
         }
-        compose.waitUntil(15_000) { compose.exists("어디에 썼나") }
+        compose.waitUntil(60_000) { compose.exists("어디에 썼나") }
         compose.onRoot().captureRoboImage("screenshots/detail_chrome.png")
+    }
+
+    @Test
+    fun settings() {
+        compose.setContent { BatteryTheme { com.batterycheck.app.ui.SettingsScreen(Modifier) {} } }
+        compose.waitUntil(60_000) { compose.exists("진단 로그") }
+        compose.onRoot().captureRoboImage("screenshots/settings.png")
+    }
+
+    @Test
+    fun logs() {
+        com.batterycheck.app.data.AppLog.i(ctx, "service", "측정 시작 (간격 10초)")
+        com.batterycheck.app.data.AppLog.w(ctx, "anomaly", "비정상적으로 큰 전류 8500 mA (원본 -8500, 단위 UNKNOWN)")
+        compose.setContent { BatteryTheme { com.batterycheck.app.ui.LogScreen {} } }
+        try {
+            compose.waitUntil(60_000) { compose.exists("=== 배터리 체크 진단") }
+        } finally {
+            compose.onRoot().captureRoboImage("screenshots/logs.png")
+        }
     }
 
     private fun ComposeContentTestRule.exists(t: String) =

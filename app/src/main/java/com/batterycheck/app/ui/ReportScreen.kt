@@ -275,6 +275,19 @@ private fun summaryLines(d: ReportData, hasSelection: Boolean, dischargeMs: Long
         out += "잔량 ${r.levelStart.roundToInt()}% → ${r.levelEnd.roundToInt()}%" +
             if (r.chargingMs > 0) " (충전 ${Fmt.duration(r.chargingMs)} 제외)" else ""
     }
+    // 교차 검증: 배터리 전하량 카운터(연료 게이지)가 실제로 줄어든 양
+    val total = r.total.total
+    val counter = r.counterMah
+    if (counter != null && counter > 0f && total > 0f) {
+        out += "전하량 카운터 기준 ${Fmt.mah(counter)}" + (Fmt.batteryText(counter, capacity)?.let { " ($it)" } ?: "")
+        val diff = (total - counter) / counter
+        if (kotlin.math.abs(diff) >= 0.1f) {
+            out += "센서 합계와 %+.0f%% 차이 — 설정 > 진단 로그에서 원인을 확인할 수 있습니다.".format(diff * 100)
+        }
+    }
+    if (!hasSelection && (type == PeriodType.SINCE_CHARGE || type == PeriodType.DAY) && capacity != null) {
+        out += "배터리 % 환산 기준 용량 ${capacity.roundToInt()} mAh"
+    }
     if (hasSelection) return out
 
     when (type) {

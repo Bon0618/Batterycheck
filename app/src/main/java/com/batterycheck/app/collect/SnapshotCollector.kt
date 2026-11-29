@@ -35,6 +35,7 @@ class SnapshotCollector(ctx: Context) {
             rxTotal = network.rx(),
             txTotal = network.tx(),
             currentMa = b.currentMa,
+            currentRaw = b.currentRaw,
             voltageMv = b.voltageMv,
             levelPct = b.levelPct,
             charging = b.charging,

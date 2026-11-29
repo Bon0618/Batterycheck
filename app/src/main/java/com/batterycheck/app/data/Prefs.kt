@@ -32,6 +32,20 @@ class Prefs(ctx: Context) {
         get() = sp.getFloat("capacity_est", 0f)
         set(v) = sp.edit().putFloat("capacity_est", v).apply()
 
+    /** 전류 센서 단위 판정 결과 (CurrentUnit 이름) */
+    var currentUnit: String
+        get() = sp.getString("current_unit", "UNKNOWN") ?: "UNKNOWN"
+        set(v) = sp.edit().putString("current_unit", v).apply()
+
+    /** 전하량 카운터 기반 보정계수와 반영된 창 개수 */
+    var calibrationRatio: Float
+        get() = sp.getFloat("calib_ratio", 1f)
+        set(v) = sp.edit().putFloat("calib_ratio", v).apply()
+
+    var calibrationWindows: Int
+        get() = sp.getInt("calib_windows", 0)
+        set(v) = sp.edit().putInt("calib_windows", v).apply()
+
     val capacityMah: Float?
         get() = when {
             manualCapacityMah > 0 -> manualCapacityMah.toFloat()

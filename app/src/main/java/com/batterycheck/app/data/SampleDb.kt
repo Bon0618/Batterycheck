@@ -6,6 +6,7 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.batterycheck.app.analysis.ChargeWindow
+import com.batterycheck.app.model.EnergySource
 import com.batterycheck.app.model.NetType
 import com.batterycheck.app.model.Sample
 
@@ -46,11 +47,30 @@ class SampleDb private constructor(ctx: Context) :
         )
         db.execSQL("CREATE INDEX idx_samples_start ON samples(start_ms)")
         db.execSQL("CREATE INDEX idx_samples_end ON samples(end_ms)")
+        addV2(db)
     }
 
+    /**
+     * 버전 업그레이드 시 기존 기록을 지우지 않고 열만 추가한다.
+     * (v1 → v2: 진단용 열 + 로그 테이블)
+     */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS samples")
-        onCreate(db)
+        if (oldVersion < 2) addV2(db)
+    }
+
+    private fun addV2(db: SQLiteDatabase) {
+        V2_COLUMNS.forEach { (name, type) -> db.execSQL("ALTER TABLE samples ADD COLUMN $name $type") }
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS logs (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              ts INTEGER NOT NULL,
+              level TEXT NOT NULL,
+              tag TEXT NOT NULL,
+              msg TEXT NOT NULL
+            )
+            """.trimIndent()
+        )
     }
 
     fun insert(s: Sample) {
@@ -78,6 +98,13 @@ class SampleDb private constructor(ctx: Context) :
             put("level_start", s.levelStart)
             put("level_end", s.levelEnd)
             put("temp_c", s.temperatureC)
+            put("source", s.source.code)
+            put("current_ma", s.currentMa)
+            put("current_raw", s.currentRaw)
+            if (s.counterDropMah != null) put("counter_drop", s.counterDropMah) else putNull("counter_drop")
+            put("counter_end", s.counterEndMah)
+            put("raw_mah", s.rawMah)
+            put("calib", s.calibration)
         }
         writableDatabase.insert("samples", null, v)
     }
@@ -115,7 +142,13 @@ class SampleDb private constructor(ctx: Context) :
               SUM(power_mw * $dur) AS pw,
               SUM(total_mah) AS t, SUM(cpu_mah) AS c, SUM(gpu_mah) AS g,
               SUM(display_mah) AS d, SUM(network_mah) AS n, SUM(other_mah) AS o,
-              MAX(level_start) AS ls, MIN(level_end) AS le, AVG(temp_c) AS tc
+              MAX(level_start) AS ls, MIN(level_end) AS le, AVG(temp_c) AS tc,
+              MIN(source) AS src,
+              ${wAvg("current_ma", "cm")},
+              CASE WHEN COUNT(counter_drop) = COUNT(*) THEN SUM(counter_drop) END AS cd,
+              MIN(counter_end) AS ce,
+              SUM(CASE WHEN raw_mah >= 0 THEN raw_mah ELSE total_mah END) AS rm,
+              SUM(calib * $dur) AS cw
             FROM samples WHERE end_ms > ? AND start_ms < ?
             GROUP BY pkg, screen_on, net, charging, measured, auto_brightness, bb, tb
             ORDER BY s
@@ -156,6 +189,12 @@ class SampleDb private constructor(ctx: Context) :
                     levelStart = d("ls").toFloat(),
                     levelEnd = d("le").toFloat(),
                     temperatureC = d("tc").toFloat(),
+                    source = EnergySource.fromCode(i("src")),
+                    currentMa = avg("cm"),
+                    counterDropMah = c.getColumnIndexOrThrow("cd").let { if (c.isNull(it)) null else c.getFloat(it) },
+                    counterEndMah = d("ce").toFloat(),
+                    rawMah = d("rm").toFloat(),
+                    calibration = (d("cw") / duration).toFloat(),
                 )
             }
         }
@@ -225,11 +264,75 @@ class SampleDb private constructor(ctx: Context) :
             levelStart = f("level_start"),
             levelEnd = f("level_end"),
             temperatureC = f("temp_c"),
+            source = EnergySource.fromCode(i("source")),
+            currentMa = f("current_ma"),
+            currentRaw = i("current_raw"),
+            counterDropMah = getColumnIndexOrThrow("counter_drop").let { if (isNull(it)) null else getFloat(it) },
+            counterEndMah = f("counter_end"),
+            rawMah = f("raw_mah"),
+            calibration = f("calib"),
         )
     }
 
+    /** 가장 최근 구간 n개 (진단용, 최신순) */
+    fun latest(n: Int): List<Sample> {
+        val out = ArrayList<Sample>()
+        readableDatabase.rawQuery("SELECT * FROM samples ORDER BY start_ms DESC LIMIT $n", null)
+            .use { c -> while (c.moveToNext()) out += c.toSample() }
+        return out
+    }
+
+    fun count(): Long = scalarLong("SELECT COUNT(*) FROM samples") ?: 0L
+
+    // ---------- 로그 ----------
+
+    fun addLog(ts: Long, level: String, tag: String, msg: String) {
+        writableDatabase.insert("logs", null, ContentValues().apply {
+            put("ts", ts); put("level", level); put("tag", tag); put("msg", msg)
+        })
+    }
+
+    data class LogEntry(val ts: Long, val level: String, val tag: String, val msg: String)
+
+    /** 최근 로그 n개 (오래된 것부터) */
+    fun logs(n: Int): List<LogEntry> {
+        val out = ArrayList<LogEntry>()
+        readableDatabase.rawQuery("SELECT ts, level, tag, msg FROM logs ORDER BY id DESC LIMIT $n", null).use { c ->
+            while (c.moveToNext()) out += LogEntry(c.getLong(0), c.getString(1), c.getString(2), c.getString(3))
+        }
+        return out.asReversed()
+    }
+
+    fun trimLogs(keep: Int) {
+        writableDatabase.execSQL(
+            "DELETE FROM logs WHERE id <= (SELECT id FROM logs ORDER BY id DESC LIMIT 1 OFFSET $keep)"
+        )
+    }
+
+    fun clearLogs() {
+        writableDatabase.delete("logs", null, null)
+    }
+
     companion object {
-        private const val VERSION = 1
+        private const val VERSION = 2
+
+        /** v2 에서 추가된 열 (진단·교차검증용) */
+        private val V2_COLUMNS = listOf(
+            "source" to "INTEGER NOT NULL DEFAULT 0",
+            "current_ma" to "REAL NOT NULL DEFAULT -1",
+            "current_raw" to "INTEGER NOT NULL DEFAULT 0",
+            "counter_drop" to "REAL",
+            "counter_end" to "REAL NOT NULL DEFAULT -1",
+            "raw_mah" to "REAL NOT NULL DEFAULT -1",
+            "calib" to "REAL NOT NULL DEFAULT 1",
+        )
+
+        /** 내보내기/가져오기 CSV 열 순서 (id 제외) */
+        val CSV_COLUMNS = listOf(
+            "start_ms", "end_ms", "pkg", "screen_on", "brightness", "auto_brightness", "cpu", "gpu", "net",
+            "rx", "tx", "charging", "measured", "power_mw", "total_mah", "cpu_mah", "gpu_mah", "display_mah",
+            "network_mah", "other_mah", "level_start", "level_end", "temp_c",
+        ) + V2_COLUMNS.map { it.first }
 
         /** 이보다 긴 기간은 압축 조회 */
         const val COMPACT_THRESHOLD_MS = 2 * 86_400_000L

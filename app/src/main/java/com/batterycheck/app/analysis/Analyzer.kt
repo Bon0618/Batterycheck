@@ -98,6 +98,14 @@ data class RangeReport(
     /** 구간 내 배터리 잔량 변화 (시작 %, 끝 %) */
     val levelStart: Float?,
     val levelEnd: Float?,
+    /** 같은 기간 배터리 전하량 카운터 기준 소모(mAh). 카운터 정보가 부족하면 null */
+    val counterMah: Float? = null,
+    /** 방전 구간 중 카운터 정보가 있는 시간 비율 */
+    val counterCoverage: Float = 0f,
+    /** 방전 중 잔량이 줄어든 양(%p) — 충전 구간의 상승은 제외 */
+    val levelDropPct: Float = 0f,
+    /** 출처별 소모량 */
+    val bySource: Map<com.batterycheck.app.model.EnergySource, Float> = emptyMap(),
 )
 
 data class HourBucket(val hourStart: Long, val breakdown: Breakdown, val topPkg: String?)
@@ -127,6 +135,7 @@ object Analyzer {
             totalMah = s.totalMah * f,
             cpuMah = s.cpuMah * f, gpuMah = s.gpuMah * f, displayMah = s.displayMah * f,
             networkMah = s.networkMah * f, otherMah = s.otherMah * f,
+            counterDropMah = s.counterDropMah?.times(f), rawMah = s.rawMah * f,
         ) to f
     }
 
@@ -152,7 +161,17 @@ object Analyzer {
             measuredRatio = weightedRatio(dis) { it.measured },
             levelStart = sorted.firstOrNull()?.levelStart,
             levelEnd = sorted.lastOrNull()?.levelEnd,
+            counterMah = counterTotal(dis),
+            counterCoverage = weightedRatio(dis) { it.counterDropMah != null },
+            levelDropPct = dis.sumOf { (it.levelStart - it.levelEnd).coerceAtLeast(0f).toDouble() }.toFloat(),
+            bySource = dis.groupBy { it.source }.mapValues { (_, l) -> l.sumOf { it.totalMah.toDouble() }.toFloat() },
         )
+    }
+
+    /** 카운터 정보가 90% 이상 있을 때만 합계를 낸다 */
+    private fun counterTotal(dis: List<Sample>): Float? {
+        if (dis.isEmpty() || weightedRatio(dis) { it.counterDropMah != null } < 0.9f) return null
+        return dis.sumOf { (it.counterDropMah ?: 0f).toDouble() }.toFloat()
     }
 
     fun hourly(samples: List<Sample>, dayStart: Long, hours: Int = 24): List<HourBucket> =

@@ -21,6 +21,24 @@ enum class Component(val label: String) {
     OTHER("시스템/기타"),
 }
 
+/** 구간 소모량의 출처 */
+enum class EnergySource(val code: Int, val label: String) {
+    /** 전류 센서 × 시간 */
+    CURRENT(0, "전류"),
+    /** 전하량 카운터 차이 (기기가 잠들었던 긴 구간) */
+    COUNTER(1, "전하량"),
+    /** 잔량 % 차이 × 용량 */
+    LEVEL(2, "잔량"),
+    /** 센서 없음 — 전력 모델 추정 */
+    MODEL(3, "모델"),
+    /** 충전 중 (소모 0) */
+    CHARGING(4, "충전");
+
+    companion object {
+        fun fromCode(c: Int) = entries.firstOrNull { it.code == c } ?: CURRENT
+    }
+}
+
 /** 화면이 꺼진 동안의 소모를 모으는 가상 패키지 이름 */
 const val SCREEN_OFF_PKG = "#screen_off"
 
@@ -51,6 +69,8 @@ data class Snapshot(
     val txTotal: Long,
     /** 방전 전류(mA, 양수 = 방전). 센서 미지원이면 null */
     val currentMa: Float?,
+    /** 센서 원본값 (단위·부호 보정 전, 진단용) */
+    val currentRaw: Int? = null,
     val voltageMv: Int?,
     /** 0..100 */
     val levelPct: Float,
@@ -93,6 +113,20 @@ data class Sample(
     val levelStart: Float,
     val levelEnd: Float,
     val temperatureC: Float,
+    /** 소모량을 어떻게 구했는지 */
+    val source: EnergySource = EnergySource.CURRENT,
+    /** 구간 평균 전류(mA), 모르면 -1 */
+    val currentMa: Float = -1f,
+    /** 구간 끝의 센서 원본값 (진단용) */
+    val currentRaw: Int = 0,
+    /** 이 구간 동안 배터리 전하량 카운터가 줄어든 양(mAh). 모르면 null. 교차 검증용 */
+    val counterDropMah: Float? = null,
+    /** 구간 끝의 전하량 카운터(mAh), 모르면 -1 (진단용) */
+    val counterEndMah: Float = -1f,
+    /** 보정 전 소모량 (전류 적분값). 보정계수가 1이면 totalMah 와 같다 */
+    val rawMah: Float = -1f,
+    /** 적용된 보정계수 */
+    val calibration: Float = 1f,
 ) {
     val durationMs: Long get() = end - start
 
