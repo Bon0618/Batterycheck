@@ -32,10 +32,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.batterycheck.app.analysis.Breakdown
-import com.batterycheck.app.analysis.HourBucket
 import com.batterycheck.app.model.Component
 import kotlin.math.roundToInt
 
@@ -99,66 +100,72 @@ private fun DrawScope.roundedSegment(
 }
 
 /**
- * 24시간 세로 누적 막대 그래프. 막대를 탭하면 그 시간을 선택한다.
+ * 세로 누적 막대 그래프 (시간대별·일별 공용). 막대를 탭하면 그 구간을 선택하고, 다시 탭하면 해제.
  * 위쪽 끝만 둥글고 아래는 기준선에 붙는다. 세그먼트 사이 2dp 간격.
  */
 @Composable
-fun HourlyChart(
-    hours: List<HourBucket>,
+fun UsageBarChart(
+    values: List<Breakdown>,
+    ticks: List<String?>,
+    labels: List<String>,
     selected: Int?,
     onSelect: (Int?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val maxV = (hours.maxOfOrNull { it.breakdown.total } ?: 0f).coerceAtLeast(1f)
+    val maxV = (values.maxOfOrNull { it.total } ?: 0f).coerceAtLeast(1f)
     val colors = Component.entries.associateWith { ChartColors.of(it) }
     val grid = MaterialTheme.colorScheme.outlineVariant
     val axis = MaterialTheme.colorScheme.outline
     val sel = MaterialTheme.colorScheme.primary
-    val desc = hours.mapIndexed { i, h -> "${i}시 ${Fmt.mah(h.breakdown.total)}" }.joinToString(", ")
+    val tickStyle = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val measurer = rememberTextMeasurer()
+    val desc = values.mapIndexed { i, v -> "${labels.getOrElse(i) { "" }} ${Fmt.mah(v.total)}" }
+        .filterIndexed { i, _ -> values[i].total > 0f }.joinToString(", ")
 
     Column(modifier) {
-        Row(Modifier.fillMaxWidth()) {
-            Text(Fmt.mah(maxV), style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        Text(Fmt.mah(maxV), style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
         Canvas(
             Modifier
                 .fillMaxWidth()
-                .height(160.dp)
-                .semantics { contentDescription = "시간대별 배터리 소모: $desc" }
-                .pointerInput(hours, selected) {
+                .height(180.dp)
+                .semantics { contentDescription = "배터리 소모 그래프: $desc" }
+                .pointerInput(values.size, selected) {
                     detectTapGestures { p ->
-                        val slot = size.width / hours.size.toFloat()
-                        val i = (p.x / slot).toInt().coerceIn(0, hours.lastIndex)
+                        if (values.isEmpty()) return@detectTapGestures
+                        val slot = size.width / values.size.toFloat()
+                        val i = (p.x / slot).toInt().coerceIn(0, values.lastIndex)
                         onSelect(if (selected == i) null else i)
                     }
                 }
         ) {
-            val slot = size.width / hours.size
-            val barW = slot * 0.62f
+            if (values.isEmpty()) return@Canvas
+            val tickH = 18.dp.toPx()
+            val plotH = size.height - tickH
+            val slot = size.width / values.size
+            val barW = (slot * 0.62f).coerceAtMost(28.dp.toPx())
             val gap = 2.dp.toPx()
             val r = 4.dp.toPx()
-            // 격자선(희미하게): 최대값, 절반
             listOf(0f, 0.5f).forEach { f ->
-                val y = size.height * f
+                val y = plotH * f
                 drawLine(grid, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
             }
-            hours.forEachIndexed { i, h ->
+            values.forEachIndexed { i, v ->
                 val x = i * slot + (slot - barW) / 2
                 if (selected == i) {
-                    drawRoundRect(sel.copy(alpha = 0.12f), Offset(i * slot, 0f), Size(slot, size.height),
+                    drawRoundRect(sel.copy(alpha = 0.12f), Offset(i * slot, 0f), Size(slot, plotH),
                         CornerRadius(4.dp.toPx()))
                 }
                 val dim = selected != null && selected != i
-                val parts = Component.entries.filter { h.breakdown[it] / maxV * size.height >= 1f }
-                var yBottom = size.height
+                val parts = Component.entries.filter { v[it] / maxV * plotH >= 1f }
+                var yBottom = plotH
                 parts.forEachIndexed { pi, c ->
-                    val segH = h.breakdown[c] / maxV * (size.height - gap * (parts.size - 1))
+                    val segH = v[c] / maxV * (plotH - gap * (parts.size - 1))
                     val top = yBottom - segH
                     val isTop = pi == parts.lastIndex
                     val col = colors.getValue(c).let { if (dim) it.copy(alpha = 0.35f) else it }
+                    val rr = if (isTop) minOf(r, barW / 2, segH) else 0f
                     val path = Path().apply {
-                        val rr = if (isTop) minOf(r, barW / 2, segH) else 0f
                         addRoundRect(
                             androidx.compose.ui.geometry.RoundRect(
                                 x, top, x + barW, yBottom,
@@ -170,14 +177,14 @@ fun HourlyChart(
                     drawPath(path, col)
                     yBottom = top - gap
                 }
+                ticks.getOrNull(i)?.let { t ->
+                    val layout = measurer.measure(t, tickStyle)
+                    val tx = (i * slot + slot / 2 - layout.size.width / 2f)
+                        .coerceIn(0f, (size.width - layout.size.width).coerceAtLeast(0f))
+                    drawText(layout, topLeft = Offset(tx, plotH + 3.dp.toPx()))
+                }
             }
-            drawLine(axis, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
-        }
-        Row(Modifier.fillMaxWidth()) {
-            listOf(0, 6, 12, 18).forEach { hr ->
-                Text("${hr}시", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            drawLine(axis, Offset(0f, plotH), Offset(size.width, plotH), strokeWidth = 1.dp.toPx())
         }
     }
 }
@@ -201,7 +208,7 @@ fun BreakdownTable(b: Breakdown, capacity: Float?) {
                     )
                 }
                 Spacer(Modifier.width(8.dp))
-                Column(horizontalAlignment = Alignment.End, modifier = Modifier.width(104.dp)) {
+                Column(horizontalAlignment = Alignment.End, modifier = Modifier.width(124.dp)) {
                     Text(Fmt.mah(v), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
                         maxLines = 1)
                     Text(

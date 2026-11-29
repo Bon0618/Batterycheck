@@ -93,8 +93,10 @@ fun SettingsScreen(modifier: Modifier) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("데이터 보관", fontWeight = FontWeight.Bold)
+                Text("월간 리포트를 보려면 35일 이상을 권장합니다. (10초 간격 기준 하루 약 1.3MB)",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(7, 14, 30).forEach { d ->
+                    listOf(14, 35, 62).forEach { d ->
                         FilterChip(selected = retention == d, onClick = { retention = d; prefs.retentionDays = d },
                             label = { Text("${d}일") })
                     }

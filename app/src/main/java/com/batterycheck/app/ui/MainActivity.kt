@@ -21,6 +21,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import com.batterycheck.app.analysis.PeriodType
+import com.batterycheck.app.analysis.Periods
 import com.batterycheck.app.data.Prefs
 import com.batterycheck.app.service.MonitorService
 
@@ -45,8 +47,10 @@ private fun Root() {
     var detailPkg by rememberSaveable { mutableStateOf<String?>(null) }
     var detailFrom by rememberSaveable { mutableStateOf(0L) }
     var detailTo by rememberSaveable { mutableStateOf(0L) }
-    var reportDay by rememberSaveable { mutableStateOf(TimeUtil.startOfDay(System.currentTimeMillis())) }
-    var reportHour by rememberSaveable { mutableStateOf<Int?>(null) }
+    // 리포트: 기간 종류, 기준 시각, 선택한 막대
+    var reportType by rememberSaveable { mutableStateOf(PeriodType.SINCE_CHARGE) }
+    var reportAnchor by rememberSaveable { mutableStateOf(System.currentTimeMillis()) }
+    var reportSel by rememberSaveable { mutableStateOf<Int?>(null) }
 
     val pkg = detailPkg
     if (pkg != null) {
@@ -83,10 +87,16 @@ private fun Root() {
             Tab.LIVE -> LiveScreen(m, onOpenReport = { tab = Tab.REPORT })
             Tab.REPORT -> ReportScreen(
                 m,
-                day = reportDay,
-                hour = reportHour,
-                onDay = { reportDay = it; reportHour = null },
-                onHour = { reportHour = it },
+                type = reportType,
+                anchor = reportAnchor,
+                selected = reportSel,
+                onType = {
+                    reportType = it
+                    reportAnchor = Periods.normalize(it, System.currentTimeMillis())
+                    reportSel = null
+                },
+                onAnchor = { reportAnchor = it; reportSel = null },
+                onSelect = { reportSel = it },
                 onOpenApp = { p, from, to -> detailPkg = p; detailFrom = from; detailTo = to },
             )
             Tab.SETTINGS -> SettingsScreen(m)

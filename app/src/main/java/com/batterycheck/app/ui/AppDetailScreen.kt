@@ -54,7 +54,7 @@ fun AppDetailScreen(pkg: String, from: Long, to: Long, onBack: () -> Unit) {
 
     LaunchedEffect(pkg, from, to) {
         detail = withContext(Dispatchers.IO) {
-            Analyzer.detail(SampleDb.get(ctx).query(from, to), pkg, from, to, capacity)
+            Analyzer.detail(SampleDb.get(ctx).queryForRange(from, to), pkg, from, to, capacity)
         }
         loaded = true
     }
@@ -89,7 +89,7 @@ fun AppDetailScreen(pkg: String, from: Long, to: Long, onBack: () -> Unit) {
                             AppIcon(pkg, 44)
                             Spacer(Modifier.width(12.dp))
                             Column {
-                                Text(if (to - from >= 23 * 3_600_000L) "${Fmt.day(from)} 하루 전체" else "${Fmt.day(from)} ${Fmt.time(from)} ~ ${Fmt.time(to)}",
+                                Text(rangeLabel(from, to),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(Fmt.mah(u.totalMah), style = MaterialTheme.typography.headlineMedium,
@@ -204,8 +204,8 @@ private fun SessionCard(s: Session, capacity: Float?) {
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text(Fmt.mah(s.totalMah), fontWeight = FontWeight.Bold)
-                    Fmt.batteryPct(s.totalMah, capacity)?.let {
-                        Text("배터리 $it", style = MaterialTheme.typography.labelSmall,
+                    Fmt.batteryText(s.totalMah, capacity)?.let {
+                        Text(it, style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -232,5 +232,15 @@ private fun SessionCard(s: Session, capacity: Float?) {
                 )
             }
         }
+    }
+}
+
+/** "11월 28일 (토) 하루 전체", "11월 28일 (토) 19:00 ~ 20:00", "11/23 ~ 11/29" */
+private fun rangeLabel(from: Long, to: Long): String {
+    val day = 86_400_000L
+    return when {
+        to - from <= day && Fmt.day(from) == Fmt.day(to - 1) ->
+            if (to - from >= 23 * 3_600_000L) "${Fmt.day(from)} 하루 전체" else "${Fmt.day(from)} ${Fmt.time(from)} ~ ${Fmt.time(to)}"
+        else -> "${Fmt.day(from)} ${Fmt.time(from)} ~ ${Fmt.day(to)} ${Fmt.time(to)}"
     }
 }

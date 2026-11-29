@@ -67,9 +67,19 @@ object Fmt {
         else -> "%.2f mAh".format(v)
     }
 
-    /** 배터리 용량 대비 % */
+    /** 배터리 용량 대비 % (짧은 형태). 100%를 넘으면 "완충 3.4회" */
     fun batteryPct(mah: Float, capacity: Float?): String? =
-        capacity?.takeIf { it > 0f }?.let { "%.1f%%".format(mah / it * 100f) }
+        capacity?.takeIf { it > 0f }?.let {
+            val pct = mah / it * 100f
+            if (pct < 100f) "%.1f%%".format(pct) else "완충 %.1f회".format(pct / 100f)
+        }
+
+    /** 문장용: "배터리 12.3%" 또는 (주간·월간처럼 100%를 넘으면) "완충 3.4회 분량" */
+    fun batteryText(mah: Float, capacity: Float?): String? =
+        capacity?.takeIf { it > 0f }?.let {
+            val pct = mah / it * 100f
+            if (pct < 100f) "배터리 %.1f%%".format(pct) else "완충 %.1f회 분량".format(pct / 100f)
+        }
 
     fun pct(v: Float?): String = v?.let { "${(it * 100).roundToInt()}%" } ?: "-"
 

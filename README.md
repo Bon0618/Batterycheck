@@ -5,16 +5,22 @@
 예) *"19시~20시 레이싱 게임 1시간 사용 — CPU 평균 54%, GPU 75%, 밝기 85%, Wi-Fi —
 총 622 mAh(배터리 13.8%) 소모: CPU 232 / GPU 220 / 화면 148 / 네트워크 5 / 기타 18 mAh"*
 
-| 시간대별 리포트 | 특정 시간 선택 | 앱 상세 (원인 분석) |
-|---|---|---|
-| ![](docs/screenshots/report_day.png) | ![](docs/screenshots/report_hour19.png) | ![](docs/screenshots/detail_chrome.png) |
+| 마지막 충전 이후 | 일간 | 주간 | 월간 | 앱 상세 (원인 분석) |
+|---|---|---|---|---|
+| ![](docs/screenshots/report_since_charge.png) | ![](docs/screenshots/report_day.png) | ![](docs/screenshots/report_week.png) | ![](docs/screenshots/report_month.png) | ![](docs/screenshots/detail_chrome.png) |
 
 (스크린샷은 테스트용 가짜 데이터로 렌더링한 화면입니다.)
 
 ## 기능
 
 - **실시간**: 현재 소비 전력(mW)·방전 전류(mA)·앱·CPU·GPU·밝기·네트워크·배터리 온도
-- **리포트**: 날짜별 24시간 소모 그래프(구성 요소별 누적). 막대를 누르면 그 1시간 동안의 앱별 소모
+- **리포트 기간**: 상단에서 선택
+  - **충전 이후**: 마지막으로 충전기를 뺀 뒤부터 지금까지. 평균 소모 속도(%/시간)와 남은 사용 시간 예상.
+    지금 충전 중이면 직전 방전 구간을 보여 줌
+  - **일간**: 24시간 막대 (시간 단위)
+  - **주간**: 월~일 7일 막대, 하루 평균
+  - **월간**: 날짜별 막대, 하루 평균
+  - 막대를 누르면 그 시간/날짜의 앱별 소모만 보기, ◀ ▶ 로 이전·다음 기간 이동
 - **앱별 소모**: 사용 시간, mAh / 배터리 %, 평균 CPU·GPU·밝기, 네트워크 종류
 - **앱 상세**
   - 구성 요소별(CPU / GPU / 화면 / 네트워크 / 시스템·기타) 소모량
@@ -66,7 +72,7 @@
 
 ```bash
 ./gradlew assembleDebug            # app/build/outputs/apk/debug/app-debug.apk
-./gradlew testDebugUnitTest        # 계산 로직 단위 테스트
+./gradlew testDebugUnitTest        # 계산·기간·DB 로직 단위 테스트
 ./gradlew testDebugUnitTest -Pscreenshots   # 가짜 데이터로 화면 캡처 (app/screenshots/)
 ```
 

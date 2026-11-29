@@ -19,7 +19,7 @@ class Prefs(ctx: Context) {
 
     /** 데이터 보관 기간(일) */
     var retentionDays: Int
-        get() = sp.getInt("retention", 14)
+        get() = sp.getInt("retention", 35)
         set(v) = sp.edit().putInt("retention", v).apply()
 
     /** 사용자가 직접 입력한 배터리 용량(mAh), 0 = 자동 */

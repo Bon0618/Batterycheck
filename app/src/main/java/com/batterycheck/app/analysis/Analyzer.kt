@@ -166,6 +166,18 @@ object Analyzer {
             HourBucket(a, dis.fold(Breakdown()) { acc, s -> acc + Breakdown.of(s) }, top)
         }
 
+    /** 임의의 구간 목록별 소모량 (그래프 막대용, 충전 구간 제외) */
+    fun buckets(samples: List<Sample>, buckets: List<ChartBucket>): List<Breakdown> {
+        if (buckets.isEmpty()) return emptyList()
+        val sorted = samples.filter { !it.charging }.sortedBy { it.start }
+        return buckets.map { b ->
+            sorted.asSequence()
+                .filter { it.end > b.start && it.start < b.end }
+                .mapNotNull { clip(it, b.start, b.end)?.first }
+                .fold(Breakdown()) { acc, s -> acc + Breakdown.of(s) }
+        }
+    }
+
     fun usageOf(pkg: String, list: List<Sample>): AppUsage {
         val duration = list.sumOf { it.durationMs }
         val bd = list.fold(Breakdown()) { acc, s -> acc + Breakdown.of(s) }
