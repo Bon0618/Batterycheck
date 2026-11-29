@@ -29,11 +29,25 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_HOME"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+      - name: 서명 키 준비 (GitHub Secrets)
+        env:
+          SIGNING_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$SIGNING_KEYSTORE_B64" ] || [ -z "$SIGNING_PASSWORD" ]; then
+            echo "::error::SIGNING_KEYSTORE_B64 / SIGNING_PASSWORD 시크릿이 없습니다. 매번 다른 키로 서명되면 업데이트 설치가 안 되므로 빌드를 중단합니다."
+            exit 1
+          fi
+          echo "$SIGNING_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          echo "SIGNING_PASSWORD=$SIGNING_PASSWORD" >> "$GITHUB_ENV"
       - name: Build release APK
         run: |
           chmod +x gradlew
           ./gradlew testDebugUnitTest assembleRelease --no-daemon
           cp app/build/outputs/apk/release/app-release.apk "BatteryCheck-${VERSION}.apk"
+          # 서명 인증서 지문 출력 (릴리즈마다 같아야 함)
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "BatteryCheck-${VERSION}.apk" | grep -i sha-256
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:

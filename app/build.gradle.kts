@@ -12,16 +12,32 @@ android {
         applicationId = "com.batterycheck.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.1.1"
+    }
+
+    // 릴리즈 서명 키: 업데이트 설치가 되려면 항상 같은 키여야 한다.
+    // 키 파일은 저장소에 넣지 않고 GitHub Secrets 로 전달 (.github/workflows/release.yml 참고).
+    val keystorePath = System.getenv("SIGNING_KEYSTORE_PATH")
+    val signingPassword = System.getenv("SIGNING_PASSWORD")
+    val hasReleaseKey = !keystorePath.isNullOrEmpty() && !signingPassword.isNullOrEmpty()
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = file(keystorePath!!)
+                storePassword = signingPassword
+                keyAlias = "batterycheck"
+                keyPassword = signingPassword
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // 개인 빌드용: 디버그 키로 서명 (스토어 배포 시 별도 서명 설정 필요)
-            signingConfig = signingConfigs.getByName("debug")
+            // 키가 없으면(로컬 테스트 빌드) 디버그 키로 서명 — 이 APK 는 정식 릴리즈와 서명이 다르다
+            signingConfig = signingConfigs.getByName(if (hasReleaseKey) "release" else "debug")
         }
     }
     compileOptions {
