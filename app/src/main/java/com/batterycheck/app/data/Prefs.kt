@@ -46,6 +46,11 @@ class Prefs(ctx: Context) {
         get() = sp.getInt("calib_windows", 0)
         set(v) = sp.edit().putInt("calib_windows", v).apply()
 
+    /** 마지막 저장 공간 정리 시각 */
+    var lastMaintenance: Long
+        get() = sp.getLong("last_maintenance", 0L)
+        set(v) = sp.edit().putLong("last_maintenance", v).apply()
+
     val capacityMah: Float?
         get() = when {
             manualCapacityMah > 0 -> manualCapacityMah.toFloat()

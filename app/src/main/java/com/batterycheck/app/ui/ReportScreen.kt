@@ -38,6 +38,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.batterycheck.app.analysis.Analyzer
 import com.batterycheck.app.analysis.AppUsage
 import com.batterycheck.app.analysis.Breakdown
@@ -80,13 +83,17 @@ fun ReportScreen(
     var data by remember { mutableStateOf<ReportData?>(null) }
     var empty by remember { mutableStateOf(false) }
 
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(type, anchor, selected) {
-        while (true) {
-            val loaded = withContext(Dispatchers.IO) { load(ctx, type, anchor, selected) }
-            data = loaded
-            empty = loaded == null
-            if (loaded == null || !loaded.period.isCurrent) break
-            delay(30_000)
+        // 지금이 포함된 기간이면 화면이 보이는 동안만 30초마다 새로고침
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val loaded = withContext(Dispatchers.IO) { load(ctx, type, anchor, selected) }
+                data = loaded
+                empty = loaded == null
+                if (loaded == null || !loaded.period.isCurrent) break
+                delay(30_000)
+            }
         }
     }
 

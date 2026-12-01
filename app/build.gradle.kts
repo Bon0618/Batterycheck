@@ -12,8 +12,8 @@ android {
         applicationId = "com.batterycheck.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.2.0"
+        versionCode = 5
+        versionName = "1.3.0"
     }
 
     // 릴리즈 서명 키: 업데이트 설치가 되려면 항상 같은 키여야 한다.
@@ -35,6 +35,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = true
+            isShrinkResources = true // 쓰지 않는 리소스 제거 (APK 용량)
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // 키가 없으면(로컬 테스트 빌드) 디버그 키로 서명 — 이 APK 는 정식 릴리즈와 서명이 다르다
             signingConfig = signingConfigs.getByName(if (hasReleaseKey) "release" else "debug")
@@ -52,6 +53,7 @@ android {
             it.systemProperty("roborazzi.test.record", "true")
             it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
             if (!project.hasProperty("screenshots")) it.exclude("**/ScreenshotTest*")
+            if (!project.hasProperty("bench")) it.exclude("**/StorageBenchmarkTest*")
         }
     }
 }

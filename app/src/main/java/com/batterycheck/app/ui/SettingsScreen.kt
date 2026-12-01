@@ -18,6 +18,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +34,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.batterycheck.app.data.AppLog
 import com.batterycheck.app.data.DataTransfer
+import com.batterycheck.app.data.Maintenance
 import com.batterycheck.app.data.Prefs
 import com.batterycheck.app.data.SampleDb
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +53,15 @@ fun SettingsScreen(modifier: Modifier, onOpenLogs: () -> Unit) {
     var confirmClear by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var transferMsg by remember { mutableStateOf<String?>(null) }
+    var storage by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(transferMsg, message) {
+        storage = withContext(Dispatchers.IO) {
+            val db = SampleDb.get(ctx)
+            val (raw, rolled) = db.rowCounts()
+            "현재 사용 중: ${Maintenance.kb(db.fileBytes())} (10초 단위 원본 ${raw}행 + 15분 요약 ${rolled}행). " +
+                "원본은 ${Maintenance.RAW_DAYS}일 뒤 15분 단위로 합쳐져 공간을 적게 씁니다."
+        }
+    }
     var busy by remember { mutableStateOf(false) }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
@@ -162,6 +173,8 @@ fun SettingsScreen(modifier: Modifier, onOpenLogs: () -> Unit) {
                     }) { Text("가져오기") }
                 }
                 transferMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                storage?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
 

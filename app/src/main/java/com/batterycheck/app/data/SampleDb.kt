@@ -14,6 +14,13 @@ import com.batterycheck.app.model.Sample
 class SampleDb private constructor(ctx: Context) :
     SQLiteOpenHelper(ctx.applicationContext, "samples.db", null, VERSION) {
 
+    private val appContext = ctx.applicationContext
+
+    init {
+        // WAL: 기록할 때마다 저널 파일을 동기화(fsync)하지 않아 쓰기 전력·플래시 쓰기가 줄어든다
+        setWriteAheadLoggingEnabled(true)
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
@@ -48,6 +55,7 @@ class SampleDb private constructor(ctx: Context) :
         db.execSQL("CREATE INDEX idx_samples_start ON samples(start_ms)")
         db.execSQL("CREATE INDEX idx_samples_end ON samples(end_ms)")
         addV2(db)
+        addV3(db)
     }
 
     /**
@@ -56,6 +64,12 @@ class SampleDb private constructor(ctx: Context) :
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) addV2(db)
+        if (oldVersion < 3) addV3(db)
+    }
+
+    /** v3: 오래된 구간을 15분 단위로 합친 행 표시 */
+    private fun addV3(db: SQLiteDatabase) {
+        V3_COLUMNS.forEach { (name, type) -> db.execSQL("ALTER TABLE samples ADD COLUMN $name $type") }
     }
 
     private fun addV2(db: SQLiteDatabase) {
@@ -74,7 +88,24 @@ class SampleDb private constructor(ctx: Context) :
     }
 
     fun insert(s: Sample) {
-        val v = ContentValues().apply {
+        writableDatabase.insert("samples", null, values(s))
+    }
+
+    /** 여러 구간을 한 트랜잭션으로 기록 (서비스는 1분 정도씩 모아서 쓴다) */
+    fun insertAll(list: List<Sample>) {
+        if (list.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            list.forEach { db.insert("samples", null, values(it)) }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun values(s: Sample): ContentValues {
+        return ContentValues().apply {
             put("start_ms", s.start)
             put("end_ms", s.end)
             put("pkg", s.pkg)
@@ -106,8 +137,76 @@ class SampleDb private constructor(ctx: Context) :
             put("raw_mah", s.rawMah)
             put("calib", s.calibration)
         }
-        writableDatabase.insert("samples", null, v)
     }
+
+    /**
+     * [cutoff] 이전의 원본 구간(10초 단위)을 15분 단위 요약 행으로 합친다.
+     * 같은 15분 안에서 앱·화면·네트워크·충전·밝기 구간이 같은 행끼리 합치므로
+     * 리포트(앱별·조건별·시간대별 합계)는 그대로이고 행 수만 크게 줄어든다.
+     * @return (합치기 전 행 수, 합친 뒤 행 수)
+     */
+    fun rollupBefore(cutoff: Long, bucketMs: Long = COMPACT_BUCKET_MS): Pair<Int, Int> {
+        val end = cutoff - cutoff % bucketMs
+        val db = writableDatabase
+        val before = scalarLong("SELECT COUNT(*) FROM samples WHERE rollup = 0 AND start_ms < ?", end)?.toInt() ?: 0
+        if (before == 0) return 0 to 0
+        val dur = "(end_ms - start_ms)"
+        fun wAvg(col: String) =
+            "COALESCE(SUM(CASE WHEN $col >= 0 THEN $col * $dur END) / SUM(CASE WHEN $col >= 0 THEN $dur END), -1)"
+        db.beginTransaction()
+        try {
+            db.execSQL(
+                """
+                INSERT INTO samples (
+                  start_ms, end_ms, pkg, screen_on, brightness, auto_brightness, cpu, gpu, net, rx, tx, charging,
+                  measured, power_mw, total_mah, cpu_mah, gpu_mah, display_mah, network_mah, other_mah,
+                  level_start, level_end, temp_c, source, current_ma, current_raw, counter_drop, counter_end,
+                  raw_mah, calib, rollup)
+                SELECT MIN(start_ms), MIN(start_ms) + SUM($dur), pkg, screen_on, ${wAvg("brightness")}, auto_brightness,
+                  ${wAvg("cpu")}, ${wAvg("gpu")}, net, SUM(rx), SUM(tx), charging,
+                  measured, SUM(power_mw * $dur) / MAX(SUM($dur), 1), SUM(total_mah), SUM(cpu_mah), SUM(gpu_mah),
+                  SUM(display_mah), SUM(network_mah), SUM(other_mah),
+                  MAX(level_start), MIN(level_end), AVG(temp_c), MIN(source), ${wAvg("current_ma")}, 0,
+                  CASE WHEN COUNT(counter_drop) = COUNT(*) THEN SUM(counter_drop) END, MIN(counter_end),
+                  SUM(CASE WHEN raw_mah >= 0 THEN raw_mah ELSE total_mah END),
+                  SUM(calib * $dur) / MAX(SUM($dur), 1), 1
+                FROM samples WHERE rollup = 0 AND start_ms < ?
+                GROUP BY pkg, screen_on, net, charging, measured, auto_brightness,
+                  CAST(brightness * 4 AS INTEGER), start_ms / $bucketMs
+                """.trimIndent(),
+                arrayOf(end),
+            )
+            db.execSQL("DELETE FROM samples WHERE rollup = 0 AND start_ms < ?", arrayOf(end))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        val after = scalarLong("SELECT COUNT(*) FROM samples WHERE rollup = 1 AND start_ms < ?", end)?.toInt() ?: 0
+        return before to after
+    }
+
+    /** 빈 페이지가 많을 때만 파일을 줄인다(VACUUM). 충전 중에 부르는 것을 권장. @return 줄어든 바이트 */
+    fun vacuumIfWorth(minFreeRatio: Float = 0.25f): Long {
+        val pages = scalarLong("PRAGMA page_count") ?: return 0
+        val free = scalarLong("PRAGMA freelist_count") ?: return 0
+        if (pages == 0L || free.toFloat() / pages < minFreeRatio) return 0
+        val before = fileBytes()
+        writableDatabase.execSQL("VACUUM")
+        writableDatabase.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+        return before - fileBytes()
+    }
+
+    /** DB 파일 크기 (WAL 포함) */
+    fun fileBytes(): Long {
+        val f = appContext.getDatabasePath(databaseName)
+        return listOf(f, java.io.File(f.path + "-wal"), java.io.File(f.path + "-shm"))
+            .sumOf { if (it.exists()) it.length() else 0L }
+    }
+
+    /** (원본 행 수, 요약 행 수) */
+    fun rowCounts(): Pair<Long, Long> =
+        (scalarLong("SELECT COUNT(*) FROM samples WHERE rollup = 0") ?: 0L) to
+            (scalarLong("SELECT COUNT(*) FROM samples WHERE rollup = 1") ?: 0L)
 
     /** [from, to) 와 겹치는 모든 구간 */
     fun query(from: Long, to: Long): List<Sample> {
@@ -314,7 +413,10 @@ class SampleDb private constructor(ctx: Context) :
     }
 
     companion object {
-        private const val VERSION = 2
+        private const val VERSION = 3
+
+        /** v3: 15분 요약 행 표시 */
+        private val V3_COLUMNS = listOf("rollup" to "INTEGER NOT NULL DEFAULT 0")
 
         /** v2 에서 추가된 열 (진단·교차검증용) */
         private val V2_COLUMNS = listOf(
@@ -332,7 +434,7 @@ class SampleDb private constructor(ctx: Context) :
             "start_ms", "end_ms", "pkg", "screen_on", "brightness", "auto_brightness", "cpu", "gpu", "net",
             "rx", "tx", "charging", "measured", "power_mw", "total_mah", "cpu_mah", "gpu_mah", "display_mah",
             "network_mah", "other_mah", "level_start", "level_end", "temp_c",
-        ) + V2_COLUMNS.map { it.first }
+        ) + V2_COLUMNS.map { it.first } + V3_COLUMNS.map { it.first }
 
         /** 이보다 긴 기간은 압축 조회 */
         const val COMPACT_THRESHOLD_MS = 2 * 86_400_000L

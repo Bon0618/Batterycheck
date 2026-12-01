@@ -19,6 +19,23 @@ import java.util.Locale
  */
 object Diagnostics {
 
+    /** 이 앱 프로세스 자체가 쓴 CPU 시간과 메모리 (측정 앱 자체의 부담 확인용) */
+    fun selfUsage(): String? = try {
+        val stat = java.io.File("/proc/self/stat").readText()
+        // 두 번째 필드(프로세스 이름)에 공백이 있을 수 있어 ')' 뒤부터 센다
+        val f = stat.substring(stat.lastIndexOf(')') + 2).split(' ')
+        val ticks = f[11].toLong() + f[12].toLong() // utime + stime (14, 15번째 필드)
+        val cpuSec = ticks / 100.0
+        val upMs = android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()
+        val rt = Runtime.getRuntime()
+        val heapMb = (rt.totalMemory() - rt.freeMemory()) / 1048576.0
+        "앱 자체: CPU %.1f초 / 실행 %.1f시간 (%.3f%%), Java 힙 %.1fMB".format(
+            Locale.ROOT, cpuSec, upMs / 3_600_000.0, cpuSec * 1000 / upMs.coerceAtLeast(1) * 100, heapMb,
+        )
+    } catch (e: Exception) {
+        null
+    }
+
     fun build(ctx: Context, sampleLines: Int = 120, logLines: Int = 200): String {
         val db = SampleDb.get(ctx)
         val prefs = Prefs(ctx)
@@ -39,6 +56,10 @@ object Diagnostics {
         line("CPU ${live.cpuSource}, GPU ${live.gpuSource}, 전류센서 ${if (live.currentSensor) "O" else "?"}, 전류단위 ${prefs.currentUnit}")
         line("용량: 수동 ${prefs.manualCapacityMah} / 자동추정 ${f1(prefs.estimatedCapacityMah)} mAh → 사용 ${prefs.capacityMah?.let { f1(it) } ?: "없음"}")
         line("보정계수 ${"%.3f".format(Locale.ROOT, prefs.calibrationRatio)} (반영된 창 ${prefs.calibrationWindows}개), 기록 ${db.count()}개 구간, 보관 ${prefs.retentionDays}일")
+        val (rawRows, rolledRows) = db.rowCounts()
+        line("저장: DB ${Maintenance.kb(db.fileBytes())}, 원본 ${rawRows}행 + 15분요약 ${rolledRows}행, " +
+            "마지막 정리 ${if (prefs.lastMaintenance > 0) dt.format(Date(prefs.lastMaintenance)) else "없음"}")
+        selfUsage()?.let { line(it) }
         live.snapshot?.let { s ->
             line("현재: 잔량 ${f1(s.levelPct)}%, 원본전류 ${s.currentRaw}, ${s.currentMa?.let { f1(it) + "mA" } ?: "-"}, " +
                 "${s.voltageMv}mV, 전하량 ${s.chargeCounterMah?.let { f1(it) } ?: "-"}mAh, 충전 ${s.charging}, 화면 ${s.screenOn}")

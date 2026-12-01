@@ -27,7 +27,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -39,7 +38,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.batterycheck.app.analysis.Analyzer
 import com.batterycheck.app.analysis.RangeReport
 import com.batterycheck.app.collect.ForegroundAppTracker
@@ -54,7 +57,7 @@ import kotlin.math.roundToInt
 @Composable
 fun LiveScreen(modifier: Modifier, onOpenReport: () -> Unit) {
     val ctx = LocalContext.current
-    val live by MonitorService.live.collectAsState()
+    val live by MonitorService.live.collectAsStateWithLifecycle()
     var usageOk by remember { mutableStateOf(ForegroundAppTracker.hasUsageAccess(ctx)) }
     var notifOk by remember { mutableStateOf(true) }
     var resumeTick by remember { mutableIntStateOf(0) }
@@ -69,14 +72,18 @@ fun LiveScreen(modifier: Modifier, onOpenReport: () -> Unit) {
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { notifOk = it }
 
     var today by remember { mutableStateOf<RangeReport?>(null) }
-    LaunchedEffect(resumeTick) {
-        while (true) {
-            today = withContext(Dispatchers.IO) {
-                val from = TimeUtil.startOfDay(System.currentTimeMillis())
-                val to = System.currentTimeMillis()
-                Analyzer.report(SampleDb.get(ctx).query(from, to), from, to)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(Unit) {
+        // 화면이 보일 때만 30초마다 새로고침 (앱이 백그라운드면 멈춤)
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                today = withContext(Dispatchers.IO) {
+                    val from = TimeUtil.startOfDay(System.currentTimeMillis())
+                    val to = System.currentTimeMillis()
+                    Analyzer.report(SampleDb.get(ctx).queryForRange(from, to), from, to)
+                }
+                delay(30_000)
             }
-            delay(30_000)
         }
     }
 

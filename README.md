@@ -55,6 +55,18 @@
 | 네트워크 | `ConnectivityManager`(Wi-Fi/모바일), `TrafficStats` 통신량 |
 | 배터리 | `BatteryManager` 전류·전하량·전압·온도 |
 
+### 앱 자체의 부담 줄이기
+
+| 항목 | 방법 |
+|---|---|
+| 배터리 | 화면이 꺼져 있으면 5분마다만 측정(그 구간은 전하량 카운터로 계산), 알림은 1분에 한 번만 갱신, 앱이 백그라운드면 화면 새로고침 중지 |
+| 저장 공간 | 10초 단위 원본은 3일만 보관하고 그 이전은 15분 단위 요약으로 합침(리포트 합계 동일), 충전 중 DB 압축. 35일 기준 약 25MB → 2.8MB |
+| 쓰기 | SQLite WAL 모드 + 1분 정도씩 모아서 한 번에 기록 |
+| 메모리 | 그래프 집계를 한 번 훑기로 변경(복사본 없음), 앱 아이콘 캐시 48개 제한 |
+| APK | 리소스 축소(shrinkResources) |
+
+설정 화면에서 현재 DB 용량을, 진단 로그에서 앱 자체 CPU 사용 시간을 확인할 수 있습니다.
+
 ### 한계 (안드로이드 정책상)
 
 - 일반 앱은 **앱별** CPU/GPU 사용량을 읽을 수 없어, 기기 전체 값을 화면에 떠 있는 앱에 귀속시킵니다.
@@ -78,6 +90,7 @@
 ./gradlew assembleDebug            # app/build/outputs/apk/debug/app-debug.apk
 ./gradlew testDebugUnitTest        # 계산·기간·DB 로직 단위 테스트
 ./gradlew testDebugUnitTest -Pscreenshots   # 가짜 데이터로 화면 캡처 (app/screenshots/)
+./gradlew testDebugUnitTest -Pbench         # 35일치 저장 공간 측정 (app/build/storage-bench.txt)
 ```
 
 ## 코드 구조

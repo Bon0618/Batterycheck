@@ -3,6 +3,7 @@ package com.batterycheck.app.ui
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.LruCache
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -131,7 +132,9 @@ object TimeUtil {
 /** 패키지 이름 → 앱 이름/아이콘 (캐시) */
 object AppLabels {
     private val labels = ConcurrentHashMap<String, String>()
-    private val icons = ConcurrentHashMap<String, Any>()
+
+    /** 아이콘은 96×96 비트맵(약 36KB)이라 최근 48개만 메모리에 둔다 */
+    private val icons = object : LruCache<String, Any>(48) {}
     private val NONE = Any()
 
     fun label(ctx: Context, pkg: String): String = labels.getOrPut(pkg) {
@@ -148,12 +151,14 @@ object AppLabels {
     }
 
     fun icon(ctx: Context, pkg: String): ImageBitmap? {
-        val v = icons.getOrPut(pkg) {
-            if (pkg.startsWith("#")) NONE else try {
+        val v = icons.get(pkg) ?: run {
+            val loaded: Any = if (pkg.startsWith("#")) NONE else try {
                 ctx.packageManager.getApplicationIcon(pkg).toBitmap(96, 96).asImageBitmap()
             } catch (e: Exception) {
                 NONE
             }
+            icons.put(pkg, loaded)
+            loaded
         }
         return v as? ImageBitmap
     }

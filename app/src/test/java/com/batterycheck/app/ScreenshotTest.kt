@@ -147,8 +147,8 @@ class ScreenshotTest {
     @Test fun sinceCharge() = report(PeriodType.SINCE_CHARGE, now, name = "report_since_charge")
     @Test fun day() = report(PeriodType.DAY, yesterday, name = "report_day")
     @Test fun dayHour() = report(PeriodType.DAY, yesterday, 19, name = "report_hour19")
-    @Test fun week() = report(PeriodType.WEEK, Periods.startOfWeek(now), name = "report_week")
-    @Test fun month() = report(PeriodType.MONTH, Periods.startOfMonth(now), name = "report_month")
+    @Test fun week() = report(PeriodType.WEEK, Periods.startOfWeek(yesterday), name = "report_week")
+    @Test fun month() = report(PeriodType.MONTH, Periods.startOfMonth(yesterday), name = "report_month")
 
     @Test
     fun appDetailWeek() {

@@ -185,16 +185,34 @@ object Analyzer {
             HourBucket(a, dis.fold(Breakdown()) { acc, s -> acc + Breakdown.of(s) }, top)
         }
 
-    /** 임의의 구간 목록별 소모량 (그래프 막대용, 충전 구간 제외) */
+    /**
+     * 임의의 구간 목록별 소모량 (그래프 막대용, 충전 구간 제외).
+     * [buckets] 는 시작 시각 순으로 이어져 있다고 가정. 샘플을 한 번만 훑고 복사본을 만들지 않는다.
+     */
     fun buckets(samples: List<Sample>, buckets: List<ChartBucket>): List<Breakdown> {
-        if (buckets.isEmpty()) return emptyList()
-        val sorted = samples.filter { !it.charging }.sortedBy { it.start }
-        return buckets.map { b ->
-            sorted.asSequence()
-                .filter { it.end > b.start && it.start < b.end }
-                .mapNotNull { clip(it, b.start, b.end)?.first }
-                .fold(Breakdown()) { acc, s -> acc + Breakdown.of(s) }
+        val n = buckets.size
+        if (n == 0) return emptyList()
+        val acc = Array(5) { FloatArray(n) } // cpu, gpu, display, network, other
+        val starts = LongArray(n) { buckets[it].start }
+        for (s in samples) {
+            if (s.charging || s.durationMs <= 0) continue
+            // 이 샘플과 겹치는 첫 막대
+            var i = starts.binarySearch(s.start).let { if (it >= 0) it else maxOf(0, -it - 2) }
+            while (i < n && buckets[i].start < s.end) {
+                val b = buckets[i]
+                val overlap = minOf(s.end, b.end) - maxOf(s.start, b.start)
+                if (overlap > 0) {
+                    val f = overlap.toFloat() / s.durationMs
+                    acc[0][i] += s.cpuMah * f
+                    acc[1][i] += s.gpuMah * f
+                    acc[2][i] += s.displayMah * f
+                    acc[3][i] += s.networkMah * f
+                    acc[4][i] += s.otherMah * f
+                }
+                i++
+            }
         }
+        return List(n) { Breakdown(acc[0][it], acc[1][it], acc[2][it], acc[3][it], acc[4][it]) }
     }
 
     fun usageOf(pkg: String, list: List<Sample>): AppUsage {

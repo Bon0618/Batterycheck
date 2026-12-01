@@ -19,6 +19,7 @@ import com.batterycheck.app.collect.SnapshotCollector
 import com.batterycheck.app.data.Prefs
 import com.batterycheck.app.data.SampleDb
 import com.batterycheck.app.data.AppLog
+import com.batterycheck.app.data.Maintenance
 import com.batterycheck.app.model.CounterCalibration
 import com.batterycheck.app.model.EnergyAttributor
 import com.batterycheck.app.model.EnergySource
@@ -110,35 +111,60 @@ class MonitorService : Service() {
         AppLog.i(this, "service", "측정 종료")
         unregisterReceiver(receiver)
         scope.cancel()
+        flush() // 모아 둔 구간 저장
         _live.value = _live.value.copy(running = false)
         super.onDestroy()
+    }
+
+    /** 아직 DB 에 쓰지 않은 구간 (1분 정도씩 모아서 한 번에 기록 → 쓰기 횟수·전력 절약) */
+    private val pending = ArrayList<Sample>()
+
+    @Synchronized
+    private fun flush() {
+        if (pending.isEmpty()) return
+        try {
+            db.insertAll(pending)
+        } catch (e: Exception) {
+            AppLog.e(this, "service", "기록 저장 실패 (${pending.size}개)", e)
+        }
+        pending.clear()
+    }
+
+    @Synchronized
+    private fun enqueue(s: Sample) {
+        pending += s
     }
 
     private suspend fun loop() {
         var prev = collector.snapshot()
         var count = 0
-        var lastCleanup = 0L
         AppLog.i(this, "service", "CPU: ${collector.cpu.source.label}, GPU: ${collector.gpu.sourceLabel}, " +
             "전류 단위: ${collector.battery.unit.name}, 용량: ${prefs.capacityMah?.toInt() ?: "미정"} mAh")
         publish(prev, null, count)
         var errors = 0
         while (scope.isActive) {
-            withTimeoutOrNull(prefs.intervalSec.coerceIn(3, 120) * 1000L) { trigger.receive() }
+            // 화면이 꺼져 있으면 5분마다만 깨어난다. 그 구간은 전하량 카운터 차이로 계산하므로 정확도 손해가 없다.
+            // (화면 켜짐·충전기 연결 등은 브로드캐스트로 즉시 깨어남)
+            val waitMs = if (prev.screenOn) prefs.intervalSec.coerceIn(3, 120) * 1000L else SCREEN_OFF_INTERVAL_MS
+            withTimeoutOrNull(waitMs) { trigger.receive() }
             try {
                 val cur = collector.snapshot()
                 val sample = EnergyAttributor.attribute(
                     prev, cur, capacityMah = prefs.capacityMah, currentScale = calibration.ratio,
                 )
                 if (sample != null) {
-                    db.insert(sample)
+                    enqueue(sample)
                     count++
                     checkSample(prev, cur, sample)
+                    // 상태가 바뀌었거나 충분히 모였으면 저장
+                    val stateChanged = prev.screenOn != cur.screenOn || prev.charging != cur.charging
+                    if (stateChanged || pending.size >= FLUSH_EVERY || !cur.screenOn) flush()
                     prev = cur
                 }
                 publish(cur, sample, count)
-                if (cur.wallTime - lastCleanup > 6 * 3_600_000L) {
-                    lastCleanup = cur.wallTime
-                    db.deleteOlderThan(cur.wallTime - prefs.retentionDays * 86_400_000L)
+                if (Maintenance.isDue(prefs, cur.wallTime, cur.charging)) {
+                    flush()
+                    Maintenance.run(this, cur.wallTime, cur.charging)
                 }
                 errors = 0
             } catch (e: Exception) {
@@ -193,18 +219,29 @@ class MonitorService : Service() {
             currentSensor = collector.battery.currentSupported,
             samplesToday = count,
         )
-        if (s.screenOn) {
+        // 알림 갱신은 시스템 UI 를 다시 그리게 하므로 화면이 켜져 있을 때 1분에 한 번만, 내용이 바뀐 경우에만
+        val now = s.wallTime
+        if (s.screenOn && (now - lastNotifyAt >= NOTIFY_EVERY_MS || s.charging != lastNotifyCharging)) {
             val power = sample?.avgPowerMw?.roundToInt()
             val app = s.pkg?.let { AppLabels.label(this, it) } ?: "-"
             val text = if (s.charging) "충전 중 · ${s.levelPct.roundToInt()}%"
             else "$app · ${power ?: "-"} mW · ${s.levelPct.roundToInt()}%"
-            try {
-                NotificationManagerCompat.from(this).notify(NOTIF_ID, buildNotification(text))
-            } catch (e: SecurityException) {
-                // 알림 권한이 없으면 업데이트만 생략
+            if (text != lastNotifyText) {
+                try {
+                    NotificationManagerCompat.from(this).notify(NOTIF_ID, buildNotification(text))
+                } catch (e: SecurityException) {
+                    // 알림 권한이 없으면 업데이트만 생략
+                }
+                lastNotifyText = text
             }
+            lastNotifyAt = now
+            lastNotifyCharging = s.charging
         }
     }
+
+    private var lastNotifyAt = 0L
+    private var lastNotifyText = ""
+    private var lastNotifyCharging = false
 
     private fun startInForeground(n: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -237,6 +274,10 @@ class MonitorService : Service() {
 
     companion object {
         const val NOTIF_ID = 1001
+        const val SCREEN_OFF_INTERVAL_MS = 5 * 60_000L
+        const val NOTIFY_EVERY_MS = 60_000L
+        /** 화면 켜짐 10초 간격 기준 1분마다 기록 */
+        const val FLUSH_EVERY = 6
         const val ACTION_STOP = "com.batterycheck.app.STOP"
 
         private val _live = MutableStateFlow(LiveState())
