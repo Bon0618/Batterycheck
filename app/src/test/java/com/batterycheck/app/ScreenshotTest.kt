@@ -160,6 +160,16 @@ class ScreenshotTest {
     }
 
     @Test
+    fun advice() {
+        compose.setContent { BatteryTheme { com.batterycheck.app.ui.AdviceScreen(Modifier) } }
+        try {
+            compose.waitUntil(60_000) { compose.exists("하루 평균 소모") }
+        } finally {
+            compose.onRoot().captureRoboImage("screenshots/advice.png")
+        }
+    }
+
+    @Test
     fun settings() {
         compose.setContent { BatteryTheme { com.batterycheck.app.ui.SettingsScreen(Modifier) {} } }
         compose.waitUntil(60_000) { compose.exists("진단 로그") }

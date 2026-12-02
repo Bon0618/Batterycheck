@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -38,7 +39,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Tab(val label: String) { LIVE("실시간"), REPORT("리포트"), SETTINGS("설정") }
+private enum class Tab(val label: String) { LIVE("실시간"), REPORT("리포트"), ADVICE("절약"), SETTINGS("설정") }
 
 @Composable
 private fun Root() {
@@ -78,6 +79,7 @@ private fun Root() {
                                 when (t) {
                                     Tab.LIVE -> Icons.Filled.Home
                                     Tab.REPORT -> Icons.Filled.DateRange
+                                    Tab.ADVICE -> Icons.Filled.Star
                                     Tab.SETTINGS -> Icons.Filled.Settings
                                 },
                                 contentDescription = null,
@@ -106,6 +108,7 @@ private fun Root() {
                 onSelect = { reportSel = it },
                 onOpenApp = { p, from, to -> detailPkg = p; detailFrom = from; detailTo = to },
             )
+            Tab.ADVICE -> AdviceScreen(m)
             Tab.SETTINGS -> SettingsScreen(m, onOpenLogs = { showLogs = true })
         }
     }
