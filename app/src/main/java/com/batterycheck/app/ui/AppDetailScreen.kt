@@ -1,5 +1,6 @@
 package com.batterycheck.app.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -37,6 +38,8 @@ import com.batterycheck.app.analysis.Analyzer
 import com.batterycheck.app.analysis.AppDetail
 import com.batterycheck.app.analysis.ConditionStat
 import com.batterycheck.app.analysis.Session
+import com.batterycheck.app.collect.BackgroundCollector
+import com.batterycheck.app.model.SCREEN_OFF_PKG
 import com.batterycheck.app.data.Prefs
 import com.batterycheck.app.data.SampleDb
 import com.batterycheck.app.model.NetType
@@ -120,10 +123,23 @@ fun AppDetailScreen(pkg: String, from: Long, to: Long, onBack: () -> Unit) {
                 }
             }
 
+            if (pkg == SCREEN_OFF_PKG) {
+                item { BackgroundCard(from, to, "이 기간 백그라운드에서 활동한 앱") }
+            }
+
             item {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("어디에 썼나 (구성 요소별)", fontWeight = FontWeight.Bold)
+                        if (pkg == SCREEN_OFF_PKG) {
+                            Text(
+                                "화면이 꺼진 동안에는 CPU 사용률을 직접 잴 수 없어(재는 순간 기기가 깨어나므로), " +
+                                    "측정한 총량에서 대기 기본 전력·통신 추정치를 뺀 나머지를 '시스템/기타'로 표시합니다. " +
+                                    "이 부분이 크면 백그라운드 작업이 많았다는 뜻입니다.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         StackedBar(u.breakdown, height = 12)
                         BreakdownTable(u.breakdown, capacity)
                     }
@@ -149,7 +165,7 @@ fun AppDetailScreen(pkg: String, from: Long, to: Long, onBack: () -> Unit) {
             }
 
             item { Text("사용 기록 (${d.sessions.size}회)", fontWeight = FontWeight.Bold) }
-            items(d.sessions, key = { it.start }) { s -> SessionCard(s, capacity) }
+            items(d.sessions, key = { it.start }) { s -> SessionCard(s, capacity, expandable = pkg == SCREEN_OFF_PKG) }
         }
     }
 }
@@ -193,8 +209,11 @@ private fun ConditionCard(title: String, rows: List<Pair<String, ConditionStat>>
 }
 
 @Composable
-private fun SessionCard(s: Session, capacity: Float?) {
-    Card(Modifier.fillMaxWidth()) {
+private fun SessionCard(s: Session, capacity: Float?, expandable: Boolean = false) {
+    var expanded by remember { mutableStateOf(false) }
+    Card(
+        Modifier.fillMaxWidth().then(if (expandable) Modifier.clickable { expanded = !expanded } else Modifier)
+    ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -227,9 +246,17 @@ private fun SessionCard(s: Session, capacity: Float?) {
                     com.batterycheck.app.model.Component.entries.joinToString("  ") {
                         "${it.label} ${Fmt.mah(s.breakdown[it])}"
                     },
-                    style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            if (expandable) {
+                if (expanded) {
+                    BackgroundList(s.start, s.end)
+                } else {
+                    Text("눌러서 이 시간에 백그라운드로 활동한 앱 보기", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary)
+                }
             }
         }
     }
@@ -243,4 +270,59 @@ private fun rangeLabel(from: Long, to: Long): String {
             if (to - from >= 23 * 3_600_000L) "${Fmt.day(from)} 하루 전체" else "${Fmt.day(from)} ${Fmt.time(from)} ~ ${Fmt.time(to)}"
         else -> "${Fmt.day(from)} ${Fmt.time(from)} ~ ${Fmt.day(to)} ${Fmt.time(to)}"
     }
+}
+
+/** 화면 꺼진 기간에 백그라운드로 활동한 앱 카드 */
+@Composable
+private fun BackgroundCard(from: Long, to: Long, title: String) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, fontWeight = FontWeight.Bold)
+            BackgroundList(from, to)
+        }
+    }
+}
+
+@Composable
+private fun BackgroundList(from: Long, to: Long) {
+    val ctx = LocalContext.current
+    var result by remember(from, to) { mutableStateOf<BackgroundCollector.Result?>(null) }
+    LaunchedEffect(from, to) {
+        result = withContext(Dispatchers.IO) { BackgroundCollector.collect(ctx, from, to) }
+    }
+    val r = result
+    if (r == null) {
+        Text("시스템 기록 확인 중…", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
+    if (!r.networkOk && !r.fgsOk) {
+        Text("시스템 기록을 읽을 수 없습니다. 사용 정보 접근 권한을 확인해 주세요.", style = MaterialTheme.typography.bodySmall)
+        return
+    }
+    if (r.suspects.isEmpty()) {
+        Text("눈에 띄는 백그라운드 통신이나 실행 중인 서비스가 없었습니다. " +
+            "소모가 컸다면 모뎀 대기(약한 신호), 항상 켜진 화면(AOD), 블루투스·위치 등 시스템 쪽일 가능성이 큽니다.",
+            style = MaterialTheme.typography.bodySmall)
+    }
+    r.suspects.forEach { b ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (!b.key.startsWith("#")) { AppIcon(b.key, 28); Spacer(Modifier.width(8.dp)) }
+            Column(Modifier.weight(1f)) {
+                Text(BackgroundCollector.label(ctx, b.key), fontWeight = FontWeight.Medium, maxLines = 1)
+                val parts = mutableListOf<String>()
+                if (b.bgBytes > 0) parts += "백그라운드 데이터 ${Fmt.bytes(b.bgBytes)}" +
+                    if (b.mobileBytes > 0) " (모바일 ${Fmt.bytes(b.mobileBytes)})" else ""
+                if (b.fgsMs > 0) parts += "백그라운드 서비스 ${Fmt.duration(b.fgsMs)} 실행"
+                Text(parts.joinToString(" · "), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+    Text(
+        "안드로이드는 다른 앱의 CPU 사용량을 공개하지 않아, 백그라운드 통신량과 서비스 실행 기록으로 원인 앱을 추정합니다. " +
+            "통신 통계는 시스템이 약 2시간 단위로 모으므로 앞뒤 시간이 일부 섞일 수 있습니다.",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }

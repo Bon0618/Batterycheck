@@ -33,8 +33,11 @@ object EnergyAttributor {
         val dtH = dtMs / 3_600_000f
         val dtS = dtMs / 1000f
 
-        val cpu = avgOrNull(prev.cpuLoad, cur.cpuLoad)
-        val gpu = avgOrNull(prev.gpuLoad, cur.gpuLoad)
+        // 화면이 꺼진 구간에서는 CPU/GPU 를 측정하는 순간 = 앱이 깨어난 순간이라 항상 바쁘게 읽힌다.
+        // 그 값을 구간 전체에 쓰면 CPU 몫이 크게 부풀려지므로 쓰지 않고(모델 기본값),
+        // 설명되지 않는 소모는 "시스템/기타"(백그라운드 활동·모뎀 등)로 남긴다.
+        val cpu = if (prev.screenOn) avgOrNull(prev.cpuLoad, cur.cpuLoad) else null
+        val gpu = if (prev.screenOn) avgOrNull(prev.gpuLoad, cur.gpuLoad) else null
         val rx = (cur.rxTotal - prev.rxTotal).coerceAtLeast(0)
         val tx = (cur.txTotal - prev.txTotal).coerceAtLeast(0)
         val bytesPerSec = (rx + tx) / dtS

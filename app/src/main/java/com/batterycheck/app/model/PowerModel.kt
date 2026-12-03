@@ -64,7 +64,9 @@ object PowerModel {
         netType: NetType,
         bytesPerSec: Float,
     ): PowerEstimate {
-        val cpu = (cpuLoad ?: if (screenOn) 0.1f else 0.02f).coerceIn(0f, 1f) * profile.cpuMaxMw
+        // 화면이 꺼져 있으면 기기는 대부분 깊은 절전 상태(CPU 정지). 깨어나 일한 몫은 측정 총량과의 차이로
+        // "시스템/기타"(백그라운드 활동)에 들어가게 0 으로 둔다
+        val cpu = (cpuLoad ?: if (screenOn) 0.1f else 0f).coerceIn(0f, 1f) * profile.cpuMaxMw
         val gpu = (gpuLoad ?: 0f).coerceIn(0f, 1f) * profile.gpuMaxMw
         val display = if (screenOn) {
             profile.displayBaseMw + (brightness ?: 0.5f).coerceIn(0f, 1f) * profile.displayMaxExtraMw

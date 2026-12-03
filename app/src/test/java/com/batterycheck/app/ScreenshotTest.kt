@@ -160,6 +160,18 @@ class ScreenshotTest {
     }
 
     @Test
+    fun screenOffDetail() {
+        compose.setContent {
+            BatteryTheme { AppDetailScreen(com.batterycheck.app.model.SCREEN_OFF_PKG, yesterday, today) {} }
+        }
+        try {
+            compose.waitUntil(60_000) { compose.exists("백그라운드에서 활동한 앱") }
+        } finally {
+            compose.onRoot().captureRoboImage("screenshots/detail_screen_off.png")
+        }
+    }
+
+    @Test
     fun advice() {
         compose.setContent { BatteryTheme { com.batterycheck.app.ui.AdviceScreen(Modifier) } }
         try {

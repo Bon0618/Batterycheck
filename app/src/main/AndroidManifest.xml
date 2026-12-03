@@ -12,6 +12,11 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- 화면이 꺼진 동안 백그라운드로 활동한 앱(런처 아이콘이 없는 동기화·시스템 앱 포함)의 이름을 보여 주기 위해 필요 -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+
     <!-- Android 11+ 에서 다른 앱 이름/아이콘을 보여주기 위한 패키지 가시성 -->
     <queries>
         <intent>
