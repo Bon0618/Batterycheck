@@ -12,8 +12,8 @@ android {
         applicationId = "com.batterycheck.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.5.0"
+        versionCode = 8
+        versionName = "1.6.0"
     }
 
     // 릴리즈 서명 키: 업데이트 설치가 되려면 항상 같은 키여야 한다.

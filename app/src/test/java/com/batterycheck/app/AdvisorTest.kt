@@ -97,6 +97,45 @@ class AdvisorTest {
     }
 
     @Test
+    fun standbyDiagnosesDeepSleepFailureAodAndSuspects() {
+        val suspects = listOf(
+            com.batterycheck.app.analysis.BgSuspect("com.cloud.sync", 40_000_000, 0, 30_000_000, 0),
+            com.batterycheck.app.analysis.BgSuspect("com.music", 0, 0, 0, 3 * H),
+        )
+        val r = Advisor.analyze(wasteful(3), cap, DeviceContext(aodOn = true, backgroundSuspects = suspects))
+        val sb = r.items.first { it.id == "standby" }
+        // 10시간·3시간 연속 대기에서도 시간당 1.6% → 깊은 절전 실패
+        assertTrue(sb.evidence, sb.evidence.contains("깊은 절전에 들어가지 못하고"))
+        assertTrue(sb.evidence, sb.evidence.contains("AOD"))
+        assertTrue(sb.evidence, sb.evidence.contains("아래 앱들이"))
+        assertEquals(listOf("com.cloud.sync", "com.music"), sb.suspects.map { it.key })
+        assertTrue(sb.howTo, sb.howTo.startsWith("1. 아래 앱 중"))
+        assertTrue(sb.howTo, sb.howTo.contains("비행기 모드"))
+    }
+
+    @Test
+    fun standbyHighOnlyRightAfterScreenOff() {
+        // 낮에는 30분씩 자주 끄는데 그때 소모가 큼(앱 동기화), 밤 8시간 연속 대기는 정상(0.4%/h)
+        val out = mutableListOf<Sample>()
+        for (d in 0 until 3) {
+            val t = d * 24 * H
+            out += s(t, 8 * H, SCREEN_OFF_PKG, 18f, display = 0f)                       // 18mA = 0.4%/h
+            var x = t + 8 * H
+            repeat(16) {
+                out += s(x, 15 * 60_000L, "com.android.chrome", 400f, b = 0.4f, auto = true)
+                out += s(x + 15 * 60_000L, 45 * 60_000L, SCREEN_OFF_PKG, 160f, display = 0f, netType = NetType.WIFI) // 3.6%/h
+                x += H
+            }
+        }
+        val r = Advisor.analyze(out, cap, DeviceContext(darkMode = true, refreshRateHz = 60f))
+        val sb = r.items.first { it.id == "standby" }
+        assertTrue(sb.evidence, sb.evidence.contains("화면을 끈 직후"))
+        assertTrue(sb.evidence, sb.evidence.contains("Wi-Fi 대기 중에도"))
+        assertTrue(sb.suspects.isEmpty())
+        assertTrue(sb.howTo, sb.howTo.startsWith("1. 배터리 사용량 화면에서"))
+    }
+
+    @Test
     fun efficientUsageGetsNoSavingAdvice() {
         val out = mutableListOf<Sample>()
         for (d in 0 until 3) {

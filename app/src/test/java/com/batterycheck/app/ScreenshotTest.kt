@@ -2,7 +2,9 @@ package com.batterycheck.app
 
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
+import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -169,6 +171,36 @@ class ScreenshotTest {
         } finally {
             compose.onRoot().captureRoboImage("screenshots/detail_screen_off.png")
         }
+    }
+
+    @Test
+    fun standbyAdviceCard() {
+        val adv = com.batterycheck.app.analysis.Advisor.analyze(
+            emptyList(), 4500f,
+        ).let { _ ->
+            com.batterycheck.app.analysis.Advice(
+                "standby", com.batterycheck.app.analysis.AdviceKind.SAVE, "화면 꺼진 동안의 소모 줄이기",
+                "화면이 꺼져 있을 때 시간당 2.5%씩 닳습니다 (보통 0.3~0.8%). 1시간 넘게 꺼 둔 동안에도 시간당 2.2%로, " +
+                    "기기가 깊은 절전에 들어가지 못하고 있습니다. Wi-Fi 대기 중에도 2.1%로 높아, 통신 신호만의 문제는 아닙니다." +
+                    "\n\n추정 원인:\n• 무언가가 폰을 계속 깨우고 있습니다.\n• 아래 앱들이 이 기간 백그라운드에서 통신하거나 서비스를 실행했습니다.",
+                "1. 아래 앱 중 잘 안 쓰는 앱은 '앱 정보 > 배터리'에서 '제한'으로 바꾸세요.\n2. 블루투스·위치를 끄세요.\n3. 원인 가리기: 비행기 모드 1시간.",
+                919f, com.batterycheck.app.analysis.AdviceAction.BatteryUsage,
+                suspects = listOf(
+                    com.batterycheck.app.analysis.BgSuspect("com.kakao.talk", 42_000_000, 0, 30_000_000, 0),
+                    com.batterycheck.app.analysis.BgSuspect("com.google.android.youtube", 0, 0, 0, 95 * 60_000L),
+                    com.batterycheck.app.analysis.BgSuspect("#uid:1000", 8_000_000, 0, 0, 0),
+                ),
+            )
+        }
+        compose.setContent {
+            BatteryTheme {
+                androidx.compose.foundation.layout.Box(Modifier.padding(16.dp)) {
+                    com.batterycheck.app.ui.AdviceCard(adv, 4500f)
+                }
+            }
+        }
+        compose.waitUntil(60_000) { compose.exists("원인 후보") }
+        compose.onRoot().captureRoboImage("screenshots/advice_standby.png")
     }
 
     @Test

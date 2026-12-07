@@ -25,6 +25,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,6 +44,8 @@ import com.batterycheck.app.analysis.AdviceAction
 import com.batterycheck.app.analysis.AdviceKind
 import com.batterycheck.app.analysis.AdviceReport
 import com.batterycheck.app.analysis.Advisor
+import com.batterycheck.app.analysis.BgSuspect
+import com.batterycheck.app.collect.BackgroundCollector
 import com.batterycheck.app.analysis.DeviceContext
 import com.batterycheck.app.data.Maintenance
 import com.batterycheck.app.data.Prefs
@@ -107,7 +110,13 @@ private fun load(ctx: Context, days: Int, capacity: Float?): AdviceReport {
     val samples = db.queryForRange(now - days * 86_400_000L, now)
     // 화면 켜짐 횟수는 원본(10초 단위)이 남아 있는 최근 기간으로만 센다
     val raw = db.query(now - Maintenance.RAW_DAYS * 86_400_000L, now)
-    return Advisor.analyze(samples, capacity, deviceContext(ctx), raw)
+    // 분석 기간의 백그라운드 통신·서비스 기록 (원인 후보 앱)
+    val suspects = try {
+        BackgroundCollector.collect(ctx, now - days * 86_400_000L, now).suspects
+    } catch (e: Exception) {
+        emptyList()
+    }
+    return Advisor.analyze(samples, capacity, deviceContext(ctx).copy(backgroundSuspects = suspects), raw)
 }
 
 private fun deviceContext(ctx: Context): DeviceContext {
@@ -118,7 +127,16 @@ private fun deviceContext(ctx: Context): DeviceContext {
     } catch (e: Exception) {
         null
     }
-    return DeviceContext(darkMode = night, refreshRateHz = hz)
+    return DeviceContext(darkMode = night, refreshRateHz = hz, aodOn = aodOn(ctx))
+}
+
+/** 항상 켜진 화면(AOD) 설정. 제조사마다 키가 다르고 읽기가 막혀 있을 수 있어 모르면 null */
+private fun aodOn(ctx: Context): Boolean? {
+    val cr = ctx.contentResolver
+    val samsung = try { Settings.System.getInt(cr, "aod_mode") } catch (e: Exception) { null }
+    if (samsung != null) return samsung == 1
+    val aosp = try { Settings.Secure.getInt(cr, "doze_always_on") } catch (e: Exception) { null }
+    return aosp?.let { it == 1 }
 }
 
 @Composable
@@ -150,7 +168,7 @@ private fun SummaryCard(r: AdviceReport, capacity: Float?) {
 }
 
 @Composable
-private fun AdviceCard(a: Advice, capacity: Float?) {
+internal fun AdviceCard(a: Advice, capacity: Float?) {
     val ctx = LocalContext.current
     val appName = a.pkg?.let { AppLabels.label(ctx, it) } ?: ""
     fun fill(s: String) = s.replace("%APP%", appName)
@@ -182,6 +200,7 @@ private fun AdviceCard(a: Advice, capacity: Float?) {
                 }
             }
             Text(fill(a.evidence), style = MaterialTheme.typography.bodyMedium)
+            if (a.suspects.isNotEmpty()) SuspectList(a.suspects)
             Text("방법: " + fill(a.howTo), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             a.action?.let { action ->
@@ -207,6 +226,32 @@ private fun open(ctx: Context, action: AdviceAction) {
         try {
             ctx.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: Exception) {
+        }
+    }
+}
+
+/** 원인 후보 앱 목록: 이름, 근거(백그라운드 데이터·서비스 시간), 앱 정보 버튼 */
+@Composable
+private fun SuspectList(list: List<BgSuspect>) {
+    val ctx = LocalContext.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("원인 후보 (백그라운드 활동이 많은 순)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+        list.forEach { b ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!b.key.startsWith("#")) { AppIcon(b.key, 28); Spacer(Modifier.width(8.dp)) }
+                Column(Modifier.weight(1f)) {
+                    Text(BackgroundCollector.label(ctx, b.key), fontWeight = FontWeight.Medium, maxLines = 1)
+                    val parts = mutableListOf<String>()
+                    if (b.bgBytes > 0) parts += "백그라운드 데이터 ${Fmt.bytes(b.bgBytes)}" +
+                        if (b.mobileBytes > 0) " (모바일 ${Fmt.bytes(b.mobileBytes)})" else ""
+                    if (b.fgsMs > 0) parts += "서비스 ${Fmt.duration(b.fgsMs)} 실행"
+                    Text(parts.joinToString(" · "), style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (!b.key.startsWith("#")) {
+                    TextButton(onClick = { open(ctx, AdviceAction.AppDetails(b.key)) }) { Text("앱 정보") }
+                }
+            }
         }
     }
 }

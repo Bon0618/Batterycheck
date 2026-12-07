@@ -33,6 +33,8 @@ data class Advice(
     val savingMahPerDay: Float?,
     val action: AdviceAction?,
     val pkg: String? = null,
+    /** 원인 후보 앱 (화면 꺼짐 추천에서 사용) */
+    val suspects: List<BgSuspect> = emptyList(),
 )
 
 data class AdviceReport(
@@ -50,6 +52,10 @@ data class AdviceReport(
 data class DeviceContext(
     /** 시스템 다크 모드 사용 중인지, 모르면 null */
     val darkMode: Boolean? = null,
+    /** 항상 켜진 화면(AOD) 사용 중인지, 기기가 알려 주지 않으면 null */
+    val aodOn: Boolean? = null,
+    /** 분석 기간 동안 백그라운드 통신·서비스가 많았던 앱 (시스템 기록) */
+    val backgroundSuspects: List<BgSuspect> = emptyList(),
     /** 현재 화면 주사율(Hz), 모르면 null */
     val refreshRateHz: Float? = null,
 )
@@ -198,22 +204,53 @@ object Advisor {
             val target = 0.7f
             if (pctPerHour > 1.0f) {
                 val daily = (pctPerHour - target) / 100f * cap * (offMs / HOUR) / days
-                fun standby(t: NetType): Float? {
-                    val l = off.filter { it.netType == t }
+                fun rate(l: List<Sample>, minMs: Long): Float? {
                     val ms = l.sumOf { it.durationMs }
-                    return if (ms >= 2 * 3_600_000L) l.sumOf { it.totalMah.toDouble() }.toFloat() / (ms / HOUR) / cap * 100f else null
+                    return if (ms >= minMs) l.sumOf { it.totalMah.toDouble() }.toFloat() / (ms / HOUR) / cap * 100f else null
                 }
-                val cellSb = standby(NetType.CELLULAR)
-                val wifiSb = standby(NetType.WIFI)
-                val netNote = if (cellSb != null && wifiSb != null && cellSb > wifiSb * 1.3f)
-                    " 모바일 데이터 대기 중에는 시간당 %.1f%%, Wi-Fi 대기 중에는 %.1f%%로 모바일 데이터일 때 더 빨리 닳습니다.".format(cellSb, wifiSb)
-                else ""
+                val cellSb = rate(off.filter { it.netType == NetType.CELLULAR }, 2 * 3_600_000L)
+                val wifiSb = rate(off.filter { it.netType == NetType.WIFI }, 2 * 3_600_000L)
+
+                // 1시간 넘게 연속으로 꺼 둔 구간 = 기기가 깊은 절전(도즈)에 들어가 있어야 하는 시간
+                val longIdle = longIdleSamples(off, minRunMs = 3_600_000L)
+                val longRate = rate(longIdle, 2 * 3_600_000L)
+
+                val ev = StringBuilder("화면이 꺼져 있을 때 시간당 %.1f%%씩 닳습니다 (보통 0.3~0.8%%).".format(pctPerHour))
+                val causes = mutableListOf<String>()
+                when {
+                    longRate != null && longRate >= 1.0f -> {
+                        ev.append(" 1시간 넘게 꺼 둔 동안에도 시간당 %.1f%%로, 기기가 깊은 절전에 들어가지 못하고 있습니다.".format(longRate))
+                        causes += "무언가가 폰을 계속 깨우고 있습니다(앱의 동기화·위치 추적·메신저 연결, 또는 AOD·블루투스 같은 장치)."
+                    }
+                    longRate != null && longRate < 0.8f -> {
+                        ev.append(" 오래 꺼 두면 시간당 %.1f%%로 정상이라, 화면을 끈 직후의 짧은 시간에 소모가 몰립니다.".format(longRate))
+                        causes += "화면을 끌 때마다 앱들이 동기화하거나, 화면을 자주 켰다 끄는 습관이 원인일 가능성이 큽니다."
+                    }
+                }
+                if (cellSb != null && wifiSb != null && cellSb > wifiSb * 1.3f) {
+                    ev.append(" 모바일 데이터 대기 중 %.1f%%, Wi-Fi 대기 중 %.1f%%로 모바일 데이터일 때 더 빨리 닳습니다.".format(cellSb, wifiSb))
+                    causes += "모바일 데이터 대기 전력이 큽니다(신호가 약한 곳이면 더 심함)."
+                } else if (wifiSb != null && wifiSb >= 1.0f) {
+                    ev.append(" Wi-Fi 대기 중에도 %.1f%%로 높아, 통신 신호만의 문제는 아닙니다.".format(wifiSb))
+                }
+                if (device.aodOn == true) causes += "항상 켜진 화면(AOD)이 켜져 있습니다. AOD만으로 시간당 0.5~1% 정도를 더 씁니다."
+                val suspects = device.backgroundSuspects.take(5)
+                if (suspects.isNotEmpty()) causes += "아래 앱들이 이 기간 백그라운드에서 통신하거나 서비스를 실행했습니다."
+                if (causes.isNotEmpty()) ev.append("\n\n추정 원인:\n").append(causes.joinToString("\n") { "• $it" })
+
+                val steps = mutableListOf<String>()
+                if (suspects.isNotEmpty()) steps += "아래 앱 중 잘 안 쓰는 앱은 '앱 정보 > 배터리'에서 '제한'(삼성: '절전')으로 바꾸고, " +
+                    "필요한 앱은 앱 안의 자동 동기화·백업·위치 공유를 끄세요."
+                else steps += "배터리 사용량 화면에서 '백그라운드' 사용 시간이 긴 앱을 찾아 '제한'으로 바꾸세요."
+                if (device.aodOn == true) steps += "AOD를 끄거나 '탭해서 보기'로 바꾸세요."
+                steps += "블루투스·위치·주변 기기 검색 중 안 쓰는 것을 끄세요."
+                steps += "원인 가리기: 화면을 끄고 1시간 동안 비행기 모드로 둔 뒤 이 앱에서 그 구간을 보세요. " +
+                    "시간당 0.5% 이하로 떨어지면 통신하는 앱이 원인이고, 그대로면 AOD·센서 같은 시스템 쪽입니다."
                 out += Advice(
                     "standby", AdviceKind.SAVE, "화면 꺼진 동안의 소모 줄이기",
-                    "화면이 꺼져 있을 때 시간당 %.1f%%씩 닳습니다 (보통 0.3~0.8%%).".format(pctPerHour) + netNote,
-                    "배터리 사용량 화면에서 '백그라운드' 사용이 많은 앱을 찾아 '제한' 또는 '절전'으로 바꾸세요. " +
-                        "항상 켜진 화면(AOD), 위치 기록, 블루투스 기기 검색을 끄는 것도 도움이 됩니다.",
-                    daily, AdviceAction.BatteryUsage,
+                    ev.toString(),
+                    steps.mapIndexed { i, t -> "${i + 1}. $t" }.joinToString("\n"),
+                    daily, AdviceAction.BatteryUsage, suspects = suspects,
                 )
             }
         }
@@ -294,6 +331,23 @@ object Advisor {
         )
         val total = min(sorted.sumOf { (it.savingMahPerDay ?: 0f).toDouble() }.toFloat(), dailyMah * 0.5f)
         return AdviceReport(days, dailyMah, dailyOnMs, sorted, total)
+    }
+
+    /** 연속으로 [minRunMs] 이상 화면이 꺼져 있던 구간에 속한 샘플만 */
+    fun longIdleSamples(off: List<Sample>, minRunMs: Long): List<Sample> {
+        val out = mutableListOf<Sample>()
+        var run = mutableListOf<Sample>()
+        fun flush() {
+            if (run.isNotEmpty() && run.last().end - run.first().start >= minRunMs) out += run
+            run = mutableListOf()
+        }
+        for (x in off.sortedBy { it.start }) {
+            val last = run.lastOrNull()
+            if (last != null && x.start - last.end > 60_000L) flush()
+            run += x
+        }
+        flush()
+        return out
     }
 
     /** 한 앱에 대한 추천: 그 앱에서 가장 큰 소모 요소에 맞춘 방법 */
