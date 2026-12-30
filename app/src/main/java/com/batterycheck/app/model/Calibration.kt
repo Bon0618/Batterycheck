@@ -42,15 +42,27 @@ object CurrentNormalizer {
  *
  * 전류 센서는 "측정하는 순간"의 값이라 앱이 깨어나는 순간의 높은 전류가 과대 반영되거나,
  * 센서 자체 오차가 있을 수 있다. 전하량 카운터는 연료 게이지가 계속 누적한 값이라 총량이 더 정확하다.
- * 방전 중 카운터가 [WINDOW_MAH] 이상 줄어들 때마다 (카운터 감소 / 전류 적분) 비율을 구해
- * 이동 평균으로 보정계수를 갱신하고, 이후 구간의 전류 적분값에 곱한다.
+ * 방전 중 카운터가 [WINDOW_MAH] 이상 줄어들 때마다 그 창의 전류 적분과 카운터 감소를 누적하고,
+ * (카운터 감소 합계 / 전류 적분 합계) 를 이후 구간의 전류 적분값에 곱한다. 오래된 창은 [DECAY] 만큼씩 옅어진다.
+ *
+ * 창마다 비율을 구해 평균 내면 튀는 창 때문에 위로 치우친다 (0.5배와 2배의 평균은 1.25배).
  */
-class CounterCalibration(var ratio: Float = 1f, var windows: Int = 0) {
+class CounterCalibration(sumIntegrated: Float = 0f, sumCounter: Float = 0f, var windows: Int = 0) {
+
+    var sumIntegrated = sumIntegrated
+        private set
+    var sumCounter = sumCounter
+        private set
+
+    val ratio: Float get() = ratioOf(sumIntegrated, sumCounter)
 
     var windowIntegrated = 0f
         private set
     var windowCounter = 0f
         private set
+
+    /** 카운터가 한 번 바뀐 뒤부터 창을 센다 */
+    private var aligned = false
 
     /** 마지막으로 끝난 창의 (적분, 카운터) — 로그용 */
     var lastWindow: Pair<Float, Float>? = null
@@ -64,15 +76,22 @@ class CounterCalibration(var ratio: Float = 1f, var windows: Int = 0) {
         if (charging || counterDropMah == null) {
             reset(); return false
         }
+        // 카운터는 계단식으로 갱신된다. 처음 바뀐 값에는 그 전(자던 동안 등)의 몫이 섞여 있어 버린다.
+        if (!aligned) {
+            aligned = counterDropMah != 0f
+            return false
+        }
         windowIntegrated += integratedMah
         windowCounter += counterDropMah
         if (windowCounter < WINDOW_MAH) return false
         val done = windowIntegrated to windowCounter
-        reset()
+        // 창은 카운터가 바뀐 시점에 끝났으므로 다음 창은 바로 이어서 센다
+        windowIntegrated = 0f
+        windowCounter = 0f
         lastWindow = done
         if (done.first <= 0f) return false
-        val r = (done.second / done.first).coerceIn(MIN_RATIO, MAX_RATIO)
-        ratio = if (windows == 0) r else ratio * 0.7f + r * 0.3f
+        sumIntegrated = sumIntegrated * DECAY + done.first
+        sumCounter = sumCounter * DECAY + done.second
         windows++
         return true
     }
@@ -80,11 +99,17 @@ class CounterCalibration(var ratio: Float = 1f, var windows: Int = 0) {
     fun reset() {
         windowIntegrated = 0f
         windowCounter = 0f
+        aligned = false
     }
 
     companion object {
         const val WINDOW_MAH = 30f
         const val MIN_RATIO = 0.5f
         const val MAX_RATIO = 2f
+        /** 창 하나가 새로 쌓일 때 이전 합계에 곱하는 값 (최근 약 20개 창이 중심) */
+        const val DECAY = 0.95f
+
+        fun ratioOf(integrated: Float, counter: Float): Float =
+            if (integrated > 0f) (counter / integrated).coerceIn(MIN_RATIO, MAX_RATIO) else 1f
     }
 }

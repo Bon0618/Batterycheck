@@ -85,7 +85,9 @@ class MonitorService : Service() {
         collector = SnapshotCollector(this)
         prefs = Prefs(this)
         db = SampleDb.get(this)
-        calibration = CounterCalibration(prefs.calibrationRatio, prefs.calibrationWindows)
+        calibration = CounterCalibration(
+            prefs.calibrationSumIntegrated, prefs.calibrationSumCounter, prefs.calibrationWindows,
+        )
         startInForeground(buildNotification("측정 준비 중…"))
         AppLog.i(this, "service", "측정 시작 (간격 ${prefs.intervalSec}초, 보정계수 ${"%.3f".format(calibration.ratio)})")
         val filter = IntentFilter().apply {
@@ -179,7 +181,8 @@ class MonitorService : Service() {
         when (s.source) {
             EnergySource.CURRENT -> {
                 if (calibration.observe(s.rawMah, s.counterDropMah, s.charging)) {
-                    prefs.calibrationRatio = calibration.ratio
+                    prefs.calibrationSumIntegrated = calibration.sumIntegrated
+                    prefs.calibrationSumCounter = calibration.sumCounter
                     prefs.calibrationWindows = calibration.windows
                     val (integ, counter) = calibration.lastWindow!!
                     AppLog.i(this, "calib", "보정계수 %.3f (최근 창: 전류 적분 %.1f mAh / 전하량 %.1f mAh, %d번째)"

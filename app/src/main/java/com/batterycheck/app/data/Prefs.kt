@@ -2,6 +2,7 @@ package com.batterycheck.app.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.batterycheck.app.model.CounterCalibration
 
 class Prefs(ctx: Context) {
     private val sp: SharedPreferences =
@@ -37,14 +38,24 @@ class Prefs(ctx: Context) {
         get() = sp.getString("current_unit", "UNKNOWN") ?: "UNKNOWN"
         set(v) = sp.edit().putString("current_unit", v).apply()
 
-    /** 전하량 카운터 기반 보정계수와 반영된 창 개수 */
-    var calibrationRatio: Float
-        get() = sp.getFloat("calib_ratio", 1f)
-        set(v) = sp.edit().putFloat("calib_ratio", v).apply()
+    /**
+     * 전하량 카운터 기반 보정: 창 합계와 반영된 창 개수.
+     * 예전 방식(1.6.0 까지)의 "calib_ratio" 값은 읽지 않으므로 업데이트하면 1.0 부터 다시 시작한다.
+     */
+    var calibrationSumIntegrated: Float
+        get() = sp.getFloat("calib2_integrated", 0f)
+        set(v) = sp.edit().putFloat("calib2_integrated", v).apply()
+
+    var calibrationSumCounter: Float
+        get() = sp.getFloat("calib2_counter", 0f)
+        set(v) = sp.edit().putFloat("calib2_counter", v).apply()
 
     var calibrationWindows: Int
-        get() = sp.getInt("calib_windows", 0)
-        set(v) = sp.edit().putInt("calib_windows", v).apply()
+        get() = sp.getInt("calib2_windows", 0)
+        set(v) = sp.edit().putInt("calib2_windows", v).apply()
+
+    val calibrationRatio: Float
+        get() = CounterCalibration.ratioOf(calibrationSumIntegrated, calibrationSumCounter)
 
     /** 마지막 저장 공간 정리 시각 */
     var lastMaintenance: Long

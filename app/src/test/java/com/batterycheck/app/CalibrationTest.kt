@@ -63,6 +63,26 @@ class CalibrationTest {
         assertEquals(CounterCalibration.MAX_RATIO, c.ratio, 0.001f)
     }
 
+    @Test
+    fun outlierWindowsDoNotBiasRatioUpward() {
+        val c = CounterCalibration()
+        c.observe(1f, 1f, false) // 첫 카운터 변화에 맞춤
+        // 2배 창과 0.67배 창이 번갈아 → 합계로는 1.0 (비율 평균이면 1.33)
+        repeat(100) { i -> c.observe(if (i % 2 == 0) 15f else 45f, 30f, false) }
+        assertEquals(1f, c.ratio, 0.03f)
+    }
+
+    @Test
+    fun firstCounterStepAfterResetIsDiscarded() {
+        val c = CounterCalibration()
+        c.observe(1f, 0f, false)
+        c.observe(1f, 46.6f, false) // 자던 동안의 몫이 뒤늦게 반영됨 → 버림
+        assertEquals(0, c.windows)
+        repeat(30) { c.observe(1f, 1f, false) }
+        assertEquals(1, c.windows)
+        assertEquals(1f, c.ratio, 0.001f)
+    }
+
     private fun snap(t: Long, ma: Float?, counter: Float?) = Snapshot(
         wallTime = 1_700_000_000_000L + t, elapsed = t, pkg = "a", screenOn = true, brightness = 0.5f,
         autoBrightness = false, cpuLoad = 0.2f, gpuLoad = 0f, netType = NetType.WIFI, rxTotal = 0, txTotal = 0,

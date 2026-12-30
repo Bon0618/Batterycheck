@@ -4,7 +4,7 @@ package com.batterycheck.app.model
  * 두 스냅샷 사이 구간의 배터리 소모량을 계산하고 구성 요소별로 나눈다.
  *
  * 1) 실제 소모량(mAh) 결정 — 우선순위
- *    - 긴 공백(기기가 잠들어 있던 구간): 전하량 카운터 차이 → 배터리 % 차이 × 용량
+ *    - 긴 공백(기기가 잠들어 있던 구간): 전하량 카운터 차이(0 이어도) → 카운터가 없으면 배터리 % 차이 × 용량
  *    - 일반 구간: 시작/끝 전류 평균 × 시간
  *    - 센서가 없으면 전력 모델 추정치 사용 (measured = false)
  * 2) 구성 요소 배분
@@ -16,6 +16,9 @@ object EnergyAttributor {
 
     /** 이 이상 벌어진 구간은 기기가 잠들었던 것으로 보고 전하량 기반으로 계산 */
     const val LONG_GAP_MS = 90_000L
+
+    /** 카운터가 안 움직였는데 잔량이 이만큼(%p) 줄면 카운터 대신 잔량을 쓴다 */
+    const val STUCK_LEVEL_PCT = 2f
 
     /** 이보다 짧은 구간은 버린다(중복 트리거 등) */
     const val MIN_INTERVAL_MS = 500L
@@ -61,12 +64,16 @@ object EnergyAttributor {
         var source: EnergySource
         val avgCurrent = avgOrNull(prev.currentMa, cur.currentMa)
         var rawMah = -1f
+        val counterDelta = rawCounterDelta(prev, cur)
         val totalMah: Float = when {
             charging -> {
                 source = EnergySource.CHARGING; 0f
             }
-            dtMs >= LONG_GAP_MS && counterDrop(prev, cur) != null -> {
-                source = EnergySource.COUNTER; counterDrop(prev, cur)!!
+            // 긴 구간은 카운터를 읽을 수 있으면 카운터만 믿는다. 깨어난 직후에는 카운터가 아직 갱신 전이라
+            // 감소량이 0 일 수 있는데, 그 몫은 다음 구간의 감소량에 잡힌다. 여기서 깨는 순간의 전류로
+            // 추정하면 같은 소모를 두 번 세게 된다.
+            dtMs >= LONG_GAP_MS && counterDelta != null && !counterStuck(counterDelta, prev, cur) -> {
+                source = EnergySource.COUNTER; counterDelta.coerceAtLeast(0f)
             }
             dtMs >= LONG_GAP_MS && capacityMah != null && prev.levelPct > cur.levelPct -> {
                 source = EnergySource.LEVEL; (prev.levelPct - cur.levelPct) / 100f * capacityMah
@@ -122,7 +129,7 @@ object EnergyAttributor {
             source = source,
             currentMa = avgCurrent ?: -1f,
             currentRaw = cur.currentRaw ?: 0,
-            counterDropMah = rawCounterDelta(prev, cur),
+            counterDropMah = counterDelta,
             counterEndMah = cur.chargeCounterMah ?: -1f,
             rawMah = if (rawMah >= 0f) rawMah else totalMah,
             calibration = if (source == EnergySource.CURRENT) currentScale else 1f,
@@ -142,14 +149,11 @@ object EnergyAttributor {
         }
     }
 
-    private fun counterDrop(prev: Snapshot, cur: Snapshot): Float? {
-        val a = prev.chargeCounterMah ?: return null
-        val b = cur.chargeCounterMah ?: return null
-        val d = a - b
-        return if (d > 0f) d else null
-    }
+    /** 잔량은 [STUCK_LEVEL_PCT] 이상 줄었는데 카운터가 그대로면 고정값만 주는 기기로 본다 */
+    private fun counterStuck(delta: Float, prev: Snapshot, cur: Snapshot): Boolean =
+        delta <= 0f && prev.levelPct - cur.levelPct >= STUCK_LEVEL_PCT
 
-    /** 카운터 차이(증가도 그대로) — 교차 검증용 */
+    /** 카운터 차이(증가도 그대로) */
     private fun rawCounterDelta(prev: Snapshot, cur: Snapshot): Float? {
         val a = prev.chargeCounterMah ?: return null
         val b = cur.chargeCounterMah ?: return null

@@ -2,6 +2,7 @@ package com.batterycheck.app
 
 import com.batterycheck.app.analysis.Analyzer
 import com.batterycheck.app.model.EnergyAttributor
+import com.batterycheck.app.model.EnergySource
 import com.batterycheck.app.model.NetType
 import com.batterycheck.app.model.PowerEstimate
 import com.batterycheck.app.model.SCREEN_OFF_PKG
@@ -63,6 +64,31 @@ class AttributionTest {
         assertEquals(SCREEN_OFF_PKG, s.pkg)
         assertEquals(40f, s.totalMah, 0.01f)
         assertEquals(0f, s.displayMah, 0.0001f)
+    }
+
+    @Test
+    fun longGapWithNotYetUpdatedCounterIsNotCountedTwice() {
+        // 깨어난 직후 카운터가 그대로 → 0, 소모는 다음 구간의 감소량에 한 번만 잡힌다
+        val off = snap(0, screenOn = false, pkg = null, counter = 3000f, currentMa = 650f)
+        val wake = snap(548_000, screenOn = true, counter = 3000f, currentMa = 40f, level = 79f)
+        val offAgain = snap(553_000, screenOn = false, pkg = null, counter = 3000f, level = 79f)
+        val later = snap(656_000, screenOn = false, pkg = null, counter = 2984.5f, level = 79f)
+
+        val first = EnergyAttributor.attribute(off, wake, capacityMah = 4000f)!!
+        assertEquals(EnergySource.COUNTER, first.source)
+        assertEquals(0f, first.totalMah, 0f)
+        assertEquals(0f, first.otherMah, 0f)
+        val second = EnergyAttributor.attribute(offAgain, later, capacityMah = 4000f)!!
+        assertEquals(15.5f, second.totalMah, 0.01f)
+    }
+
+    @Test
+    fun stuckCounterFallsBackToLevel() {
+        val prev = snap(0, screenOn = false, pkg = null, counter = 3000f, level = 80f)
+        val cur = snap(3_600_000, screenOn = false, pkg = null, counter = 3000f, level = 77f)
+        val s = EnergyAttributor.attribute(prev, cur, capacityMah = 4000f)!!
+        assertEquals(EnergySource.LEVEL, s.source)
+        assertEquals(120f, s.totalMah, 0.01f)
     }
 
     @Test
