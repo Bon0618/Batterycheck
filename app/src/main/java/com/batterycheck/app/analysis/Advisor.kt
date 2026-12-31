@@ -16,6 +16,8 @@ sealed class AdviceAction(val label: String) {
     object WifiSettings : AdviceAction("Wi-Fi 설정 열기")
     object BatteryUsage : AdviceAction("배터리 사용량 보기")
     object BatterySettings : AdviceAction("배터리 설정 열기")
+    object NetworkSettings : AdviceAction("연결 설정 열기")
+    object LocationSettings : AdviceAction("위치 설정 열기")
     class AppDetails(val pkg: String) : AdviceAction("앱 정보 열기")
 }
 
@@ -246,6 +248,7 @@ object Advisor {
                 steps += "블루투스·위치·주변 기기 검색 중 안 쓰는 것을 끄세요."
                 steps += "원인 가리기: 화면을 끄고 1시간 동안 비행기 모드로 둔 뒤 이 앱에서 그 구간을 보세요. " +
                     "시간당 0.5% 이하로 떨어지면 통신하는 앱이 원인이고, 그대로면 AOD·센서 같은 시스템 쪽입니다."
+                steps += "리포트에서 '화면 꺼짐'을 누르면 원인 분석과 앱별 방법을 더 자세히 볼 수 있습니다."
                 out += Advice(
                     "standby", AdviceKind.SAVE, "화면 꺼진 동안의 소모 줄이기",
                     ev.toString(),

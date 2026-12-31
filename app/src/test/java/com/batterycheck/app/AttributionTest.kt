@@ -37,6 +37,19 @@ class AttributionTest {
     )
 
     @Test
+    fun awakeTimeComesFromUptimeAndIsUnknownWithoutIt() {
+        val h = 3_600_000L
+        // 1시간 동안 깨어 있던 시간은 6분
+        val s = EnergyAttributor.attribute(
+            snap(0, screenOn = false).copy(uptime = 1_000L), snap(h, screenOn = false).copy(uptime = 1_000L + h / 10),
+        )!!
+        assertEquals(h / 10, s.awakeMs)
+        assertEquals(-1L, EnergyAttributor.attribute(snap(0), snap(h))!!.awakeMs)
+        // 범위를 반으로 자르면 같은 비율로 준다
+        assertEquals(h / 20, Analyzer.clip(s, s.start, s.start + h / 2)!!.first.awakeMs)
+    }
+
+    @Test
     fun measuredCurrentGivesTotalAndComponentsSumToIt() {
         // 400mA 로 1시간 → 400 mAh
         val s = EnergyAttributor.attribute(snap(0), snap(3_600_000, counter = null))!!

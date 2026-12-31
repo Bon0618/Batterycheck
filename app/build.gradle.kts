@@ -12,8 +12,8 @@ android {
         applicationId = "com.batterycheck.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.6.1"
+        versionCode = 10
+        versionName = "1.7.0"
     }
 
     // 릴리즈 서명 키: 업데이트 설치가 되려면 항상 같은 키여야 한다.
@@ -75,6 +75,9 @@ dependencies {
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    // 화면 꺼짐 상세 분석: Shizuku 로 DUMP 권한 부여·시스템 기록 읽기
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")

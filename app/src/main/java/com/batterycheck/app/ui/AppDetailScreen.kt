@@ -54,6 +54,7 @@ fun AppDetailScreen(pkg: String, from: Long, to: Long, onBack: () -> Unit) {
     val capacity = remember { Prefs(ctx).capacityMah }
     var detail by remember { mutableStateOf<AppDetail?>(null) }
     var loaded by remember { mutableStateOf(false) }
+    val standby = if (pkg == SCREEN_OFF_PKG) rememberStandbyState(from, to, capacity) else null
 
     LaunchedEffect(pkg, from, to) {
         detail = withContext(Dispatchers.IO) {
@@ -112,7 +113,10 @@ fun AppDetailScreen(pkg: String, from: Long, to: Long, onBack: () -> Unit) {
                 }
             }
 
-            if (d.insights.isNotEmpty()) {
+            // 화면 꺼짐: 원인과 줄이는 방법을 맨 위에
+            if (standby != null) standbyItems(standby, capacity)
+
+            if (standby == null && d.insights.isNotEmpty()) {
                 item {
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -320,7 +324,7 @@ private fun BackgroundList(from: Long, to: Long) {
         }
     }
     Text(
-        "안드로이드는 다른 앱의 CPU 사용량을 공개하지 않아, 백그라운드 통신량과 서비스 실행 기록으로 원인 앱을 추정합니다. " +
+        "이 목록은 백그라운드 통신량과 서비스 실행 기록으로 원인 앱을 추정합니다(앱별 CPU 사용은 '상세 분석'에서 확인). " +
             "통신 통계는 시스템이 약 2시간 단위로 모으므로 앞뒤 시간이 일부 섞일 수 있습니다.",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,

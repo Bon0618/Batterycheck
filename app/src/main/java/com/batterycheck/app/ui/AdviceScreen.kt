@@ -46,6 +46,7 @@ import com.batterycheck.app.analysis.AdviceReport
 import com.batterycheck.app.analysis.Advisor
 import com.batterycheck.app.analysis.BgSuspect
 import com.batterycheck.app.collect.BackgroundCollector
+import com.batterycheck.app.collect.DeviceSettings
 import com.batterycheck.app.analysis.DeviceContext
 import com.batterycheck.app.data.Maintenance
 import com.batterycheck.app.data.Prefs
@@ -127,16 +128,7 @@ private fun deviceContext(ctx: Context): DeviceContext {
     } catch (e: Exception) {
         null
     }
-    return DeviceContext(darkMode = night, refreshRateHz = hz, aodOn = aodOn(ctx))
-}
-
-/** 항상 켜진 화면(AOD) 설정. 제조사마다 키가 다르고 읽기가 막혀 있을 수 있어 모르면 null */
-private fun aodOn(ctx: Context): Boolean? {
-    val cr = ctx.contentResolver
-    val samsung = try { Settings.System.getInt(cr, "aod_mode") } catch (e: Exception) { null }
-    if (samsung != null) return samsung == 1
-    val aosp = try { Settings.Secure.getInt(cr, "doze_always_on") } catch (e: Exception) { null }
-    return aosp?.let { it == 1 }
+    return DeviceContext(darkMode = night, refreshRateHz = hz, aodOn = DeviceSettings.aodAlwaysOn(ctx))
 }
 
 @Composable
@@ -217,6 +209,8 @@ private fun open(ctx: Context, action: AdviceAction) {
         AdviceAction.WifiSettings -> Intent(Settings.ACTION_WIFI_SETTINGS)
         AdviceAction.BatteryUsage -> Intent(Intent.ACTION_POWER_USAGE_SUMMARY)
         AdviceAction.BatterySettings -> Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+        AdviceAction.NetworkSettings -> Intent(Settings.ACTION_WIRELESS_SETTINGS)
+        AdviceAction.LocationSettings -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
         is AdviceAction.AppDetails ->
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", action.pkg, null))
     }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

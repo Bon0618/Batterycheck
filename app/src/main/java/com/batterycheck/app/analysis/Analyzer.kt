@@ -136,6 +136,7 @@ object Analyzer {
             cpuMah = s.cpuMah * f, gpuMah = s.gpuMah * f, displayMah = s.displayMah * f,
             networkMah = s.networkMah * f, otherMah = s.otherMah * f,
             counterDropMah = s.counterDropMah?.times(f), rawMah = s.rawMah * f,
+            awakeMs = if (s.awakeMs >= 0L) (s.awakeMs * f).toLong() else -1L,
         ) to f
     }
 

@@ -72,6 +72,21 @@ class SampleDbTest {
     }
 
     @Test
+    fun awakeTimeSurvivesCompactionAndStaysUnknownWhenAnyRowLacksIt() {
+        fun off(i: Int, awake: Long) =
+            s(t0 + i * 300_000L, 300_000, SCREEN_OFF_PKG, 1f, NetType.WIFI, -1f).copy(awakeMs = awake)
+        db.insert(off(0, 30_000))
+        db.insert(off(1, 60_000))
+        db.insert(off(3, 30_000)) // 다음 15분 칸
+        db.insert(off(4, -1))
+        assertEquals(30_000L, db.query(t0, t0 + 300_000).single().awakeMs)
+        val to = t0 + 5 * 300_000L
+        assertEquals(listOf(90_000L, -1L), db.queryCompact(t0, to, SampleDb.COMPACT_BUCKET_MS).map { it.awakeMs })
+        db.rollupBefore(t0 + 2 * SampleDb.COMPACT_BUCKET_MS)
+        assertEquals(listOf(90_000L, -1L), db.query(t0, to).map { it.awakeMs })
+    }
+
+    @Test
     fun chargeWindowStartsAtLastUnplug() {
         val h = 3_600_000L
         db.insert(s(t0, 2 * h, "a", 100f, NetType.WIFI, 0.5f))

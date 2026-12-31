@@ -96,6 +96,11 @@ object EnergyAttributor {
         val sum = split.total
         fun share(v: Float) = if (sum > 0f) totalMah * v / sum else 0f
 
+        // uptimeMillis 는 기기가 깊이 잠든 동안 멈추므로, 그 증가량이 곧 CPU 가 깨어 있던 시간이다
+        val awakeMs = if (prev.uptime >= 0L && cur.uptime >= prev.uptime) {
+            (cur.uptime - prev.uptime).coerceAtMost(dtMs)
+        } else -1L
+
         val pkg = when {
             !prev.screenOn -> SCREEN_OFF_PKG
             prev.pkg.isNullOrEmpty() -> UNKNOWN_PKG
@@ -133,6 +138,7 @@ object EnergyAttributor {
             counterEndMah = cur.chargeCounterMah ?: -1f,
             rawMah = if (rawMah >= 0f) rawMah else totalMah,
             calibration = if (source == EnergySource.CURRENT) currentScale else 1f,
+            awakeMs = awakeMs,
         )
     }
 

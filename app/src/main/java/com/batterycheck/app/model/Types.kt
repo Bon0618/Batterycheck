@@ -79,6 +79,8 @@ data class Snapshot(
     /** 잔여 전하량(mAh). 미지원이면 null */
     val chargeCounterMah: Float?,
     val temperatureC: Float?,
+    /** SystemClock.uptimeMillis() — 깊은 잠(절전) 동안에는 늘지 않는다. 모르면 -1 */
+    val uptime: Long = -1L,
 )
 
 /**
@@ -127,6 +129,8 @@ data class Sample(
     val rawMah: Float = -1f,
     /** 적용된 보정계수 */
     val calibration: Float = 1f,
+    /** 이 구간 중 CPU 가 깨어 있던 시간(ms), 모르면 -1 */
+    val awakeMs: Long = -1L,
 ) {
     val durationMs: Long get() = end - start
 

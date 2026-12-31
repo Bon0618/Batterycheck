@@ -56,15 +56,22 @@ class SampleDb private constructor(ctx: Context) :
         db.execSQL("CREATE INDEX idx_samples_end ON samples(end_ms)")
         addV2(db)
         addV3(db)
+        addV4(db)
     }
 
     /**
      * 버전 업그레이드 시 기존 기록을 지우지 않고 열만 추가한다.
-     * (v1 → v2: 진단용 열 + 로그 테이블)
+     * (v1 → v2: 진단용 열 + 로그 테이블, v3: 요약 행, v4: CPU 깨어 있던 시간)
      */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) addV2(db)
         if (oldVersion < 3) addV3(db)
+        if (oldVersion < 4) addV4(db)
+    }
+
+    /** v4: 구간 중 CPU 가 깨어 있던 시간 (화면 꺼짐 원인 분석용). 이전 기록은 -1(모름) */
+    private fun addV4(db: SQLiteDatabase) {
+        V4_COLUMNS.forEach { (name, type) -> db.execSQL("ALTER TABLE samples ADD COLUMN $name $type") }
     }
 
     /** v3: 오래된 구간을 15분 단위로 합친 행 표시 */
@@ -136,6 +143,7 @@ class SampleDb private constructor(ctx: Context) :
             put("counter_end", s.counterEndMah)
             put("raw_mah", s.rawMah)
             put("calib", s.calibration)
+            put("awake_ms", s.awakeMs)
         }
     }
 
@@ -153,6 +161,8 @@ class SampleDb private constructor(ctx: Context) :
         val dur = "(end_ms - start_ms)"
         fun wAvg(col: String) =
             "COALESCE(SUM(CASE WHEN $col >= 0 THEN $col * $dur END) / SUM(CASE WHEN $col >= 0 THEN $dur END), -1)"
+        // 하나라도 모르면 합계도 모름(-1)
+        val awake = "CASE WHEN MIN(awake_ms) >= 0 THEN SUM(awake_ms) ELSE -1 END"
         db.beginTransaction()
         try {
             db.execSQL(
@@ -161,7 +171,7 @@ class SampleDb private constructor(ctx: Context) :
                   start_ms, end_ms, pkg, screen_on, brightness, auto_brightness, cpu, gpu, net, rx, tx, charging,
                   measured, power_mw, total_mah, cpu_mah, gpu_mah, display_mah, network_mah, other_mah,
                   level_start, level_end, temp_c, source, current_ma, current_raw, counter_drop, counter_end,
-                  raw_mah, calib, rollup)
+                  raw_mah, calib, rollup, awake_ms)
                 SELECT MIN(start_ms), MIN(start_ms) + SUM($dur), pkg, screen_on, ${wAvg("brightness")}, auto_brightness,
                   ${wAvg("cpu")}, ${wAvg("gpu")}, net, SUM(rx), SUM(tx), charging,
                   measured, SUM(power_mw * $dur) / MAX(SUM($dur), 1), SUM(total_mah), SUM(cpu_mah), SUM(gpu_mah),
@@ -169,7 +179,7 @@ class SampleDb private constructor(ctx: Context) :
                   MAX(level_start), MIN(level_end), AVG(temp_c), MIN(source), ${wAvg("current_ma")}, 0,
                   CASE WHEN COUNT(counter_drop) = COUNT(*) THEN SUM(counter_drop) END, MIN(counter_end),
                   SUM(CASE WHEN raw_mah >= 0 THEN raw_mah ELSE total_mah END),
-                  SUM(calib * $dur) / MAX(SUM($dur), 1), 1
+                  SUM(calib * $dur) / MAX(SUM($dur), 1), 1, $awake
                 FROM samples WHERE rollup = 0 AND start_ms < ?
                 GROUP BY pkg, screen_on, net, charging, measured, auto_brightness,
                   CAST(brightness * 4 AS INTEGER), start_ms / $bucketMs
@@ -247,7 +257,8 @@ class SampleDb private constructor(ctx: Context) :
               CASE WHEN COUNT(counter_drop) = COUNT(*) THEN SUM(counter_drop) END AS cd,
               MIN(counter_end) AS ce,
               SUM(CASE WHEN raw_mah >= 0 THEN raw_mah ELSE total_mah END) AS rm,
-              SUM(calib * $dur) AS cw
+              SUM(calib * $dur) AS cw,
+              CASE WHEN MIN(awake_ms) >= 0 THEN SUM(awake_ms) ELSE -1 END AS aw
             FROM samples WHERE end_ms > ? AND start_ms < ?
             GROUP BY pkg, screen_on, net, charging, measured, auto_brightness, bb, tb
             ORDER BY s
@@ -294,6 +305,7 @@ class SampleDb private constructor(ctx: Context) :
                     counterEndMah = d("ce").toFloat(),
                     rawMah = d("rm").toFloat(),
                     calibration = (d("cw") / duration).toFloat(),
+                    awakeMs = l("aw"),
                 )
             }
         }
@@ -370,6 +382,7 @@ class SampleDb private constructor(ctx: Context) :
             counterEndMah = f("counter_end"),
             rawMah = f("raw_mah"),
             calibration = f("calib"),
+            awakeMs = l("awake_ms"),
         )
     }
 
@@ -413,7 +426,10 @@ class SampleDb private constructor(ctx: Context) :
     }
 
     companion object {
-        private const val VERSION = 3
+        private const val VERSION = 4
+
+        /** v4: CPU 가 깨어 있던 시간 */
+        private val V4_COLUMNS = listOf("awake_ms" to "INTEGER NOT NULL DEFAULT -1")
 
         /** v3: 15분 요약 행 표시 */
         private val V3_COLUMNS = listOf("rollup" to "INTEGER NOT NULL DEFAULT 0")
@@ -434,7 +450,7 @@ class SampleDb private constructor(ctx: Context) :
             "start_ms", "end_ms", "pkg", "screen_on", "brightness", "auto_brightness", "cpu", "gpu", "net",
             "rx", "tx", "charging", "measured", "power_mw", "total_mah", "cpu_mah", "gpu_mah", "display_mah",
             "network_mah", "other_mah", "level_start", "level_end", "temp_c",
-        ) + V2_COLUMNS.map { it.first } + V3_COLUMNS.map { it.first }
+        ) + V2_COLUMNS.map { it.first } + V3_COLUMNS.map { it.first } + V4_COLUMNS.map { it.first }
 
         /** 이보다 긴 기간은 압축 조회 */
         const val COMPACT_THRESHOLD_MS = 2 * 86_400_000L

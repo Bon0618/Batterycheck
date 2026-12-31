@@ -41,6 +41,7 @@ class SnapshotCollector(ctx: Context) {
             charging = b.charging,
             chargeCounterMah = b.chargeCounterMah,
             temperatureC = b.temperatureC,
+            uptime = SystemClock.uptimeMillis(),
         )
     }
 

@@ -42,7 +42,13 @@
   - 배터리 수명: 고온 사용, 100%로 오래 충전
   - 각 항목에서 해당 설정 화면(화면·Wi-Fi·배터리 사용량·앱 정보)으로 바로 이동
 - **화면 꺼짐 원인 찾기**: '화면 꺼짐' 상세와 각 대기 구간에서, 그 시간에 백그라운드로 통신한 앱(백그라운드 데이터량)과
-  포그라운드 서비스를 실행한 앱을 시스템 기록에서 찾아 보여 줌. 안드로이드는 다른 앱의 CPU 사용량을 공개하지 않으므로 이것이 원인 앱의 단서
+  포그라운드 서비스를 실행한 앱을 시스템 기록에서 찾아 보여 줌
+- **화면 꺼짐 원인과 줄이는 방법** (리포트에서 '화면 꺼짐'을 누르면 맨 위에 표시)
+  - 추가 권한 없이: 시간당 소모, CPU 가 깨어 있던 비율(`elapsedRealtime` 과 `uptimeMillis` 비교), 모바일 데이터 대 Wi-Fi,
+    백그라운드 활동 앱, AOD·Wi-Fi/블루투스 검색 설정으로 원인을 추정하고 항목마다 방법을 안내
+  - **상세 분석** (DUMP 권한): 시스템 배터리 기록(`dumpsys batterystats`)에서 폰을 깨워 둔 시간(wake lock)·알람·
+    화면 꺼짐 CPU 시간·통신으로 깨운 횟수를 앱별로, 커널 wake lock·깨움 이유를 모뎀·Wi-Fi·블루투스·센서 등으로 묶어 보여 줌.
+    시스템이 통계를 새로 시작한 때(보통 마지막 충전) 이후 전체 기준
 - **교차 검증**: 리포트에 배터리 전하량 카운터 기준 소모량을 함께 표시, 10% 이상 차이 나면 알림
 - **진단 로그** (설정 > 진단 로그): 센서 적분·전하량·잔량 비교, 전류 상위 구간, 최근 구간 원본값, 이벤트 로그.
   화면에서 보고 클립보드 복사·공유 가능
@@ -95,6 +101,10 @@
 2. 알림 허용, (권장) 배터리 최적화에서 제외
 3. **측정 시작** — 이후 백그라운드에서 계속 기록 (재부팅 후 자동 재시작)
 4. **리포트** 탭에서 날짜·시간을 골라 앱별 소모 확인, 앱을 누르면 상세 원인
+5. (선택) 화면 꺼짐 **상세 분석**: 리포트 → *화면 꺼짐* → "Shizuku로 권한 주고 분석하기".
+   [Shizuku](https://shizuku.rikka.app/) 를 실행해 두어야 하며, 권한은 재부팅해도 유지됩니다.
+   PC 가 있다면 `adb shell pm grant com.batterycheck.app android.permission.DUMP` 로도 됩니다.
+   이 앱은 인터넷 권한이 없고, 시스템 기록 원문은 저장하거나 로그에 남기지 않습니다.
 
 ## 빌드
 
@@ -112,8 +122,9 @@
 ```
 app/src/main/java/com/batterycheck/app/
 ├── model/      Snapshot·Sample 타입, PowerModel(전력 모델), EnergyAttributor(구간 소모 계산·배분)
-├── analysis/   Analyzer(시간대·앱·조건·세션 집계), Insights(원인 분석 문장)
-├── collect/    CPU·GPU·배터리·화면·네트워크·포그라운드 앱 측정
+├── analysis/   Analyzer(시간대·앱·조건·세션 집계), Insights(원인 분석 문장), Advisor(절약 추천),
+│               StandbyDiagnosis(화면 꺼짐 원인 추정), BatteryStatsParser·WakeAnalysis(시스템 배터리 기록 분석)
+├── collect/    CPU·GPU·배터리·화면·네트워크·포그라운드 앱 측정, BatteryStatsReader·ShizukuShell
 ├── data/       SQLite 저장소, 설정
 ├── service/    MonitorService(포그라운드 측정 서비스), BootReceiver
 └── ui/         Compose 화면 (실시간·리포트·앱 상세·설정)

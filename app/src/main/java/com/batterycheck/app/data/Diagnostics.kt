@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import com.batterycheck.app.analysis.Analyzer
+import com.batterycheck.app.collect.BatteryStatsReader
+import com.batterycheck.app.collect.ShizukuShell
 import com.batterycheck.app.collect.ForegroundAppTracker
 import com.batterycheck.app.model.EnergySource
 import com.batterycheck.app.service.MonitorService
@@ -60,6 +62,7 @@ object Diagnostics {
         line("저장: DB ${Maintenance.kb(db.fileBytes())}, 원본 ${rawRows}행 + 15분요약 ${rolledRows}행, " +
             "마지막 정리 ${if (prefs.lastMaintenance > 0) dt.format(Date(prefs.lastMaintenance)) else "없음"}")
         selfUsage()?.let { line(it) }
+        line("상세 분석: DUMP 권한 ${if (BatteryStatsReader.hasDumpPermission(ctx)) "O" else "X"}, Shizuku ${ShizukuShell.state()}")
         live.snapshot?.let { s ->
             line("현재: 잔량 ${f1(s.levelPct)}%, 원본전류 ${s.currentRaw}, ${s.currentMa?.let { f1(it) + "mA" } ?: "-"}, " +
                 "${s.voltageMv}mV, 전하량 ${s.chargeCounterMah?.let { f1(it) } ?: "-"}mAh, 충전 ${s.charging}, 화면 ${s.screenOn}")
@@ -87,6 +90,12 @@ object Diagnostics {
                     " (커버리지 ${(r.counterCoverage * 100).toInt()}%)")
                 if (r.levelDropPct > 1f) line("  카운터/잔량 역산 용량 ${f1(c / (r.levelDropPct / 100f))} mAh")
             } ?: line("  전하량 카운터: 정보 부족 (커버리지 ${(r.counterCoverage * 100).toInt()}%)")
+
+            val off = samples.filter { !it.charging && !it.screenOn }
+            val known = off.filter { it.awakeMs >= 0 }
+            val knownMs = known.sumOf { it.durationMs }
+            line("  화면 꺼짐 ${off.sumOf { it.durationMs } / 60_000}분, CPU 깨어 있던 비율 " +
+                (if (knownMs > 0) "${f1(known.sumOf { it.awakeMs } * 100f / knownMs)}% (기록 ${knownMs / 60_000}분)" else "기록 없음"))
 
             // 평균 전류가 가장 큰 구간 — 순간 튀는 값(단위 오판 등)이 합계를 부풀렸는지 확인용
             line()
